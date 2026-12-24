@@ -1,0 +1,30 @@
+# .NET / WinUI build output
+bin/
+obj/
+publish/
+.vs/
+*.user
+*.suo
+*.pdb
+
+# Local .NET SDK (build.bat fallback)
+_sdk/
+
+# Installer and packages: publish via GitHub Releases, not git
+/TTTTileStudio-Setup.exe
+*.msix
+*.appx
+*.msixbundle
+*.appxbundle
+
+# Signing certificates: generated locally at runtime, never commit a private key
+*.pfx
+*.cer
+
+# Microsoft Windows SDK tools: obtain locally, do not redistribute in git
+assets/sdk/*
+!assets/sdk/README.md
+
+# Runtime / user data
+data/
+*.log

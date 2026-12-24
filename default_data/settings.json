@@ -1,0 +1,18 @@
+{
+  "DebugLog": false,
+  "Theme": "dark",
+  "LogDir": "",
+  "CopyShortcutToApp": false,
+  "KeepRunning": true,
+  "AutoStartSlides": true,
+  "EngineKeepAlive": true,
+  "CloseAction": "exit",
+  "HideMigrateBanner": true,
+  "SyncIconRatio": false,
+  "SkipCropAlways": false,
+  "AppName": "",
+  "AppIconPath": "",
+  "TrayIconPath": "",
+  "SidebarOriginalIcon": true,
+  "OriginalIconDefaulted": true
+}

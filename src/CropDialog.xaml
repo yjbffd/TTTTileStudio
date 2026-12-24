@@ -1,0 +1,56 @@
+<?xml version="1.0" encoding="utf-8"?>
+<ContentDialog
+    x:Class="TTTTileStudio.CropDialog"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    Title="框选要保留的区域"
+    PrimaryButtonText="确定"
+    CloseButtonText="取消"
+    DefaultButton="Primary"
+    PrimaryButtonClick="OnPrimary">
+
+    <StackPanel Spacing="10" Width="340">
+        <TextBlock Text="拖动方框移动，拖四角改大小；滚轮缩放、双击方框复位。比例锁定成这块磁贴的比例，框外的会被裁掉。"
+                   Opacity="0.68" FontSize="12" TextWrapping="Wrap" Visibility="Collapsed" />
+
+        <Border Width="320" Height="320" BorderThickness="1"
+                BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}">
+            <Canvas x:Name="Stage" Width="320" Height="320" Background="#FF1E1E24"
+                    PointerMoved="OnStageMoved"
+                    PointerReleased="OnStageReleased"
+                    PointerWheelChanged="OnStageWheel">
+
+                <Image x:Name="Img" Width="320" Height="320" Stretch="Uniform" />
+
+                
+                <Rectangle x:Name="MaskTop" Fill="#99000000" />
+                <Rectangle x:Name="MaskBottom" Fill="#99000000" />
+                <Rectangle x:Name="MaskLeft" Fill="#99000000" />
+                <Rectangle x:Name="MaskRight" Fill="#99000000" />
+
+                
+                <Border x:Name="SelMove" Background="Transparent"
+                        PointerPressed="OnSelPressed" DoubleTapped="OnSelDoubleTapped" />
+                <Rectangle x:Name="SelBorder" Stroke="White" StrokeThickness="2" IsHitTestVisible="False" />
+
+                
+                <Line x:Name="GridV1" Stroke="#55FFFFFF" StrokeThickness="1" IsHitTestVisible="False" />
+                <Line x:Name="GridV2" Stroke="#55FFFFFF" StrokeThickness="1" IsHitTestVisible="False" />
+                <Line x:Name="GridH1" Stroke="#55FFFFFF" StrokeThickness="1" IsHitTestVisible="False" />
+                <Line x:Name="GridH2" Stroke="#55FFFFFF" StrokeThickness="1" IsHitTestVisible="False" />
+
+                
+                <Border x:Name="Htl" Tag="tl" Width="16" Height="16" Background="White"
+                        BorderBrush="#FF444444" BorderThickness="1" PointerPressed="OnHandlePressed" />
+                <Border x:Name="Htr" Tag="tr" Width="16" Height="16" Background="White"
+                        BorderBrush="#FF444444" BorderThickness="1" PointerPressed="OnHandlePressed" />
+                <Border x:Name="Hbl" Tag="bl" Width="16" Height="16" Background="White"
+                        BorderBrush="#FF444444" BorderThickness="1" PointerPressed="OnHandlePressed" />
+                <Border x:Name="Hbr" Tag="br" Width="16" Height="16" Background="White"
+                        BorderBrush="#FF444444" BorderThickness="1" PointerPressed="OnHandlePressed" />
+            </Canvas>
+        </Border>
+
+        <TextBlock x:Name="TxtInfo" Text="" FontSize="11" Opacity="0.55" />
+    </StackPanel>
+</ContentDialog>

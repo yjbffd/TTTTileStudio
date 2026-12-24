@@ -1,0 +1,72 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net8.0-windows10.0.19041.0</TargetFramework>
+    <TargetPlatformMinVersion>10.0.17763.0</TargetPlatformMinVersion>
+    <RootNamespace>TTTTileStudio</RootNamespace>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <Platforms>x64</Platforms>
+    <RuntimeIdentifiers>win-x64</RuntimeIdentifiers>
+    <UseWinUI>true</UseWinUI>
+    <EnableMsixTooling>true</EnableMsixTooling>
+    <WindowsPackageType>None</WindowsPackageType>
+    <WindowsAppSDKSelfContained>true</WindowsAppSDKSelfContained>
+    <Nullable>disable</Nullable>
+    <LangVersion>latest</LangVersion>
+    <AssemblyName>TTTTileStudio</AssemblyName>
+    <ApplicationIcon>..\assets\app.ico</ApplicationIcon>
+    <!-- 只保留中文卫星语言，去掉输出目录里 70+ 个语言文件夹 -->
+    <SatelliteResourceLanguages>zh-Hans</SatelliteResourceLanguages>
+    <!-- 正式发布不产 pdb：包里用不到调试符号，还能省掉读 pdb 用的 DiaSymReader -->
+    <DebugType Condition="'$(Configuration)'=='Release'">none</DebugType>
+    <DebugSymbols Condition="'$(Configuration)'=='Release'">false</DebugSymbols>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.WindowsAppSDK" Version="1.6.*" />
+    <PackageReference Include="Microsoft.Windows.SDK.BuildTools" Version="10.0.*" />
+    <PackageReference Include="System.Drawing.Common" Version="8.0.*" />
+  </ItemGroup>
+
+  <!-- Portable signing tools / cert / launcher are embedded so no SDK install
+       is required on the target machine. -->
+  <ItemGroup>
+    <EmbeddedResource Include="..\assets\Tile.exe" LogicalName="Studio.Res.Tile.exe" />
+    <EmbeddedResource Include="..\assets\tray.ico" LogicalName="Studio.Res.tray.ico" />
+    <EmbeddedResource Include="..\assets\app.ico" LogicalName="Studio.Res.app.ico" />
+    <EmbeddedResource Include="..\assets\ph_44.png" LogicalName="Studio.Res.ph_44.png" />
+    <EmbeddedResource Include="..\assets\ph_71.png" LogicalName="Studio.Res.ph_71.png" />
+    <EmbeddedResource Include="..\assets\ph_150.png" LogicalName="Studio.Res.ph_150.png" />
+    <EmbeddedResource Include="..\assets\ph_310.png" LogicalName="Studio.Res.ph_310.png" />
+    <EmbeddedResource Include="..\assets\ph_wide.png" LogicalName="Studio.Res.ph_wide.png" />
+    <EmbeddedResource Include="..\assets\ph_store.png" LogicalName="Studio.Res.ph_store.png" />
+    <EmbeddedResource Include="..\assets\sdk\makeappx.exe" LogicalName="Studio.Res.sdk.makeappx.exe" />
+    <EmbeddedResource Include="..\assets\sdk\makepri.exe" LogicalName="Studio.Res.sdk.makepri.exe" />
+    <EmbeddedResource Include="..\assets\sdk\signtool.exe" LogicalName="Studio.Res.sdk.signtool.exe" />
+    <EmbeddedResource Include="..\assets\sdk\appxpackaging.dll" LogicalName="Studio.Res.sdk.appxpackaging.dll" />
+    <EmbeddedResource Include="..\assets\sdk\appxsip.dll" LogicalName="Studio.Res.sdk.appxsip.dll" />
+    <EmbeddedResource Include="..\assets\sdk\opcservices.dll" LogicalName="Studio.Res.sdk.opcservices.dll" />
+    <EmbeddedResource Include="..\assets\sdk\Microsoft.Windows.Build.Appx.AppxPackaging.dll.manifest" LogicalName="Studio.Res.sdk.Microsoft.Windows.Build.Appx.AppxPackaging.dll.manifest" />
+    <EmbeddedResource Include="..\assets\sdk\Microsoft.Windows.Build.Appx.AppxSip.dll.manifest" LogicalName="Studio.Res.sdk.Microsoft.Windows.Build.Appx.AppxSip.dll.manifest" />
+    <EmbeddedResource Include="..\assets\sdk\Microsoft.Windows.Build.Appx.OpcServices.dll.manifest" LogicalName="Studio.Res.sdk.Microsoft.Windows.Build.Appx.OpcServices.dll.manifest" />
+  </ItemGroup>
+  <!-- 只保留中文卫星语言：SatelliteResourceLanguages 管 .NET 资源；
+       WinAppSDK 自包含部署的 .mui 语言目录走官方排除钩子 MicrosoftWindowsAppSDKFilesExcluded -->
+  <Target Name="ExcludeNonChineseLangFiles" BeforeTargets="AddMicrosoftWindowsAppSDKPayloadFiles">
+    <ItemGroup>
+      <MicrosoftWindowsAppSDKFilesExcluded Include="$(MicrosoftWindowsAppSDKMsixContent)\**\*.mui"
+          Exclude="$(MicrosoftWindowsAppSDKMsixContent)\**\zh-CN\**\*.mui;$(MicrosoftWindowsAppSDKMsixContent)\**\zh-Hans\**\*.mui" />
+    </ItemGroup>
+  </Target>
+
+  <!-- 发布后清理：DiaSymReader 只用来读 pdb，正式包不产 pdb 就用不上（省 2.3M） -->
+  <Target Name="RemoveDebugOnlyFiles" AfterTargets="Publish">
+    <ItemGroup>
+      <_DebugOnlyFiles Include="$(PublishDir)Microsoft.DiaSymReader.Native.amd64.dll" />
+      <_DebugOnlyFiles Include="$(PublishDir)TTTTileStudio.pdb" />
+    </ItemGroup>
+    <Delete Files="@(_DebugOnlyFiles)" />
+  </Target>
+
+</Project>
