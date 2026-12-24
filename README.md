@@ -1,17 +1,13 @@
 # TTTTile Studio
 
-Windows 开始菜单磁贴美化工具，配合 [ExplorerPatcher](https://github.com/valinet/ExplorerPatcher) 使用。
+Windows 开始菜单磁贴美化工具，必须配合 [ExplorerPatcher](https://github.com/valinet/ExplorerPatcher) 使用。
 
-> 草稿：截图待补充，功能介绍请按实际确认。
 
 ## 功能
 
 - 磁贴管理：小（71×71）、中（150×150）、宽（310×150）、大（310×310）四种尺寸
-- 静态图片磁贴与切图：把一张图切分到多块磁贴上拼接显示
-- 动态磁贴与幻灯片：按文件夹轮播图片，支持分组与播放编排
+- 磁贴图片自定义
 - 自定义启动目标：程序、Steam 游戏、网址，可设置管理员运行
-- 磁贴内容 XML 编辑
-- 深色 / 浅色 / 跟随系统主题，托盘图标
 
 ## 安装
 
