@@ -26,12 +26,9 @@ namespace TTTTileStudio
                 TxtAppIcon.Text = string.IsNullOrEmpty(st.AppIconPath) ? "当前：内置图标" : "当前：自定义图片";
                 TxtTrayIcon.Text = string.IsNullOrEmpty(st.TrayIconPath) ? "当前：内置图标" : "当前：自定义图片";
 
-                TxtAbout.Text =
-                    "TTTTile Studio 1.0\r\n" +
-                    "容器包：" + StudioPack.PackageName + "\r\n" +
-                    "磁贴数：" + cfg.Tiles.Count + " 块\r\n" +
-                    "数据目录：" + StudioStore.DataDir + "\r\n" +
-                    "WinUI 3 / .NET 8 · 推送换图，不重装包";
+                var ver = typeof(SettingsPage).Assembly.GetName().Version;
+                string verText = ver != null ? $"{ver.Major}.{ver.Minor}.{ver.Build}" : "1.0.1";
+                TxtAbout.Text = "版本：" + verText;
 
                 RefreshEngineState();
                 _loading = false;
@@ -149,34 +146,119 @@ namespace TTTTileStudio
             }
         }
 
-        private void RefreshEngineState()
+        private int _engineRefreshGen;
+
+
+        private async void RefreshEngineState()
         {
-            string detail;
-            bool installed = BackgroundService.TaskInstalled(out detail);
-            TxtEngineState.Text = installed ? "后台引擎已安装" : "后台引擎未安装";
+            int gen = ++_engineRefreshGen;
+            bool installed = false, running = false;
+            try
+            {
+                await System.Threading.Tasks.Task.Run(() =>
+                {
+                    string detail;
+                    installed = BackgroundService.TaskInstalled(out detail);
+                    running = installed && BackgroundService.DaemonRunning();
+                });
+            }
+            catch { }
+
+
+            if (gen != _engineRefreshGen) return;
+
+            BtnBgToggle.Content = installed ? "卸载" : "安装后台";
+            if (!installed) TxtEngineState.Text = "后台引擎未安装";
+            else if (running) TxtEngineState.Text = "后台引擎已启动";
+            else TxtEngineState.Text = "后台引擎已停止";
         }
+
+        private void OnOpenDataDirClick(object sender, RoutedEventArgs e)
+        {
+            try
+            {
+                Directory.CreateDirectory(StudioStore.DataDir);
+                Process.Start(new ProcessStartInfo("explorer.exe", StudioStore.DataDir)
+                {
+                    UseShellExecute = true
+                });
+            }
+            catch { }
+        }
+
+
+        private async void OnToggleBackgroundClick(object sender, RoutedEventArgs e)
+        {
+            if (_loading) return;
+            bool installed = false;
+            await System.Threading.Tasks.Task.Run(() =>
+            {
+                string detail;
+                installed = BackgroundService.TaskInstalled(out detail);
+            });
+            await ApplyBackgroundStateAsync(!installed);
+        }
+
 
         private async void OnKeepAliveChanged(object sender, RoutedEventArgs e)
         {
             if (_loading) return;
-            var st = SettingsStore.Load();
             bool on = ChkKeepAlive.IsChecked == true;
+
+            var st = SettingsStore.Load();
             st.KeepRunning = on;
             st.AutoStartSlides = on;
             st.EngineKeepAlive = on;
             SettingsStore.Save(st);
-            if (on)
+
+            bool installed = false;
+            try
             {
-                string d = "";
-                await System.Threading.Tasks.Task.Run(() => BackgroundService.EnsureAutoStart(out d));
+                await System.Threading.Tasks.Task.Run(() =>
+                {
+                    if (on)
+                    {
+                        BackgroundService.ClearStop();
+                        string d;
+                        installed = BackgroundService.TaskInstalled(out d);
+                        if (installed) BackgroundService.RunTask();
+                    }
+                    else
+                    {
+                        BackgroundService.RequestStop();
+                        string d;
+                        installed = BackgroundService.TaskInstalled(out d);
+                    }
+                });
             }
-            else
-            {
-                BackgroundService.RequestStop();
-                string d = "";
-                await System.Threading.Tasks.Task.Run(() => BackgroundService.RemoveTask(out d));
-            }
+            catch { }
+
             RefreshEngineState();
+        }
+
+
+        private async System.Threading.Tasks.Task ApplyBackgroundStateAsync(bool on)
+        {
+            BtnBgToggle.IsEnabled = false;
+            try
+            {
+                if (on)
+                {
+                    string d = "";
+                    await System.Threading.Tasks.Task.Run(() => BackgroundService.EnsureAutoStart(out d));
+                }
+                else
+                {
+                    BackgroundService.RequestStop();
+                    string d = "";
+                    await System.Threading.Tasks.Task.Run(() => BackgroundService.RemoveTask(out d));
+                }
+            }
+            finally
+            {
+                BtnBgToggle.IsEnabled = true;
+                RefreshEngineState();
+            }
         }
 
         private void OnCleanCacheClick(object sender, RoutedEventArgs e)
@@ -292,7 +374,7 @@ namespace TTTTileStudio
             var cfg = SettingsStore.Load();
             cfg.Theme = tag == "light" ? "light" : tag == "dark" ? "dark" : "system";
             SettingsStore.Save(cfg);
-            TxtStatus.Text = "样式已切换重启后仍保留。";
+            TxtStatus.Text = "已切换样式";
         }
 
         private async void OnUninstallClick(object sender, RoutedEventArgs e)
@@ -303,7 +385,7 @@ namespace TTTTileStudio
             panel.Children.Add(new TextBlock
             {
                 Text = "会清掉：容器包、开始菜单里本程序生成的磁贴、后台轮播任务、包缓存、"
-                     + "C:\\Users\\Public\\TTTTileStudio、data\\包、自签名证书。\n\n"
+                     + "公共临时图床目录、data\\包、自签名证书。\n\n"
                      + "卸载期间程序会关闭。删证书时 Windows 会弹一次安全确认框，点是即可。",
                 TextWrapping = TextWrapping.Wrap,
                 FontSize = 13

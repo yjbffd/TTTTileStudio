@@ -10,8 +10,6 @@
     PrimaryButtonClick="OnPrimary">
 
     <StackPanel Spacing="10" Width="340">
-        <TextBlock Text="拖动方框移动，拖四角改大小；滚轮缩放、双击方框复位。比例锁定成这块磁贴的比例，框外的会被裁掉。"
-                   Opacity="0.68" FontSize="12" TextWrapping="Wrap" Visibility="Collapsed" />
 
         <Border Width="320" Height="320" BorderThickness="1"
                 BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}">

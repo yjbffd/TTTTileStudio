@@ -34,22 +34,45 @@ namespace TTTTileStudio
         public Dictionary<string, PicParam> Params { get; set; }
             = new Dictionary<string, PicParam>();
 
+        public static string GroupOf(string size)
+        {
+            return string.Equals((size ?? "").Trim(), "wide", StringComparison.OrdinalIgnoreCase) ? "wide" : "medium";
+        }
+
+        public void Ensure()
+        {
+            if (Large == null) Large = new List<string>();
+            if (Wide == null) Wide = new List<string>();
+            if (Medium == null) Medium = new List<string>();
+            if (Small == null) Small = new List<string>();
+            if (Params == null) Params = new Dictionary<string, PicParam>();
+        }
+
+        public bool Migrate()
+        {
+            Ensure();
+            bool changed = false;
+            foreach (string s in Filled(Large))
+                if (!Medium.Contains(s)) { Medium.Add(s); changed = true; }
+            foreach (string s in Filled(Small))
+                if (!Medium.Contains(s)) { Medium.Add(s); changed = true; }
+            if (Large.Count > 0) { Large.Clear(); changed = true; }
+            if (Small.Count > 0) { Small.Clear(); changed = true; }
+            if (Params.ContainsKey("large")) { Params.Remove("large"); changed = true; }
+            if (Params.ContainsKey("small")) { Params.Remove("small"); changed = true; }
+            return changed;
+        }
+
         public List<string> Of(string size)
         {
-            switch ((size ?? "").ToLowerInvariant())
-            {
-                case "large": return Large;
-                case "wide": return Wide;
-                case "small": return Small;
-                default: return Medium;
-            }
+            Ensure();
+            return GroupOf(size) == "wide" ? Wide : Medium;
         }
 
         public PicParam ParamOf(string size)
         {
-            string k = (size ?? "").ToLowerInvariant();
-            if (k != "large" && k != "wide" && k != "medium" && k != "small") k = "medium";
-            if (Params == null) Params = new Dictionary<string, PicParam>();
+            Ensure();
+            string k = GroupOf(size);
             if (!Params.TryGetValue(k, out var p) || p == null)
             {
                 p = new PicParam();
@@ -58,7 +81,7 @@ namespace TTTTileStudio
             return p;
         }
 
-        private static List<string> Filled(List<string> list)
+        public static List<string> Filled(List<string> list)
         {
             var r = new List<string>();
             if (list == null) return r;
@@ -78,20 +101,17 @@ namespace TTTTileStudio
 
         public string Pick(string size, int tick)
         {
-            var own = Filled(Of(size));
-            var param = ParamOf(size);
-            if (param.Enabled && own.Count > 0)
-                return own[Mod((tick / Math.Max(1, param.Step)), own.Count)];
+            Ensure();
+            bool wide = GroupOf(size) == "wide";
+            var own = Filled(wide ? Wide : Medium);
+            if (own.Count == 0) own = Filled(wide ? Medium : Wide);
+            if (own.Count == 0) own = Filled(Large);
+            if (own.Count == 0) own = Filled(Small);
+            if (own.Count == 0) return null;
 
-            var med = Filled(Medium);
-            if (med.Count > 0) return med[Mod(tick, med.Count)];
-            var lg = Filled(Large);
-            if (lg.Count > 0) return lg[Mod(tick, lg.Count)];
-            var wd = Filled(Wide);
-            if (wd.Count > 0) return wd[Mod(tick, wd.Count)];
-            var sm = Filled(Small);
-            if (sm.Count > 0) return sm[Mod(tick, sm.Count)];
-            return null;
+            var param = ParamOf(size);
+            int step = param.Enabled ? Math.Max(1, param.Step) : 1;
+            return own[Mod(tick / step, own.Count)];
         }
 
         private static int Mod(int v, int n)
@@ -107,6 +127,8 @@ namespace TTTTileStudio
         public bool Enabled { get; set; }
         public string Folder { get; set; } = "";
         public Dictionary<string, string> Folders { get; set; }
+            = new Dictionary<string, string>();
+        public Dictionary<string, string> PickedFolders { get; set; }
             = new Dictionary<string, string>();
         public string Mode { get; set; } = "loop";
         public int Interval { get; set; } = 3;
@@ -291,9 +313,6 @@ namespace TTTTileStudio
         private static int _lastScheduleHour = -1;
         private static bool _lastStartOpen = false;
         private static int _closedTicks;
-        private static bool _finishingRound;
-        private static int _roundTotalSlots;
-        private static int _roundSlotsDone;
 
         private static DateTime _settleAt = DateTime.MinValue;
         private static List<int> _settleIds;
@@ -319,7 +338,6 @@ namespace TTTTileStudio
 
         private static int _tickBusy;
 
-        private static int _primeBusy;
         private const bool EnableSettleRepush = false;
 
         private static DateTime _epoch = DateTime.MinValue;
@@ -332,8 +350,6 @@ namespace TTTTileStudio
 
         private static DateTime _beatNextAt = DateTime.MinValue;
 
-        private static int _beatRetry;
-
         private const int BeatMaxRetry = 3;
 
         private const int BeatRetryGapMs = 400;
@@ -341,7 +357,6 @@ namespace TTTTileStudio
 
         private static DateTime _openSeenAt = DateTime.MinValue;
 
-        private static bool _primedThisOpen;
         private static List<int> _replayIds;
         private static List<string> _replayPaths;
         private static DateTime _replayAt = DateTime.MinValue;
@@ -353,6 +368,8 @@ namespace TTTTileStudio
 
 
         private const int SystemTransitionFloorMs = 2000;
+
+        private const int MinStartMenuSettleMs = 1500;
 
         private const int FlipBeatFloorMs = 3500;
 
@@ -402,9 +419,13 @@ namespace TTTTileStudio
             return PlayIntervalMs(cfg, 0);
         }
 
+        public static string NormalizePlayMode(string mode)
+        {
+            return string.Equals(mode, "rotate", StringComparison.OrdinalIgnoreCase) ? "rotate" : "sync";
+        }
+
         public static int PlayIntervalMs(SlideConfig cfg, int tileCount)
         {
-
             if (cfg.BeatMs > 0) return Math.Max(SlideConfig.BeatFloorMs, Math.Min(60000, cfg.BeatMs));
 
             if (tileCount > 0)
@@ -460,10 +481,11 @@ namespace TTTTileStudio
                 if (string.IsNullOrWhiteSpace(mode)) mode = ToggleAnimMode;
                 if (_pics4.TryGetValue(tileId, out var set4) && set4.Any)
                 {
-                    TilePusher.PushAnimatedEx(aumid,
-                        set4.Pick("large", slot), set4.Pick("wide", slot),
-                        set4.Pick("medium", slot), set4.Pick("small", slot),
-                        mode, 0, "MODE");
+                    var pk = MakePick(set4, tileId, slot);
+                    if (string.IsNullOrEmpty(pk.Main)) return;
+                    TilePusher.PushAnimatedEx(aumid, pk.L, pk.W, pk.M, pk.S, mode, 0, "MODE",
+                        pk.OvL, pk.OvW, pk.OvM, pk.OvS,
+                        pk.FitL, pk.FitW, pk.FitM, pk.FitS);
                     return;
                 }
                 if (!_lastPushed.TryGetValue(tileId, out var pic) || string.IsNullOrWhiteSpace(pic)) return;
@@ -583,7 +605,6 @@ namespace TTTTileStudio
             _epoch = now;
 
             _beatNextAt = now;
-            _beatRetry = 0;
             foreach (var u in _units) u.Pushed = 0;
             if (App.DebugLog) App.Log(Tag + "零点对齐 " + now.ToString("HH:mm:ss.fff")
                 + "：共 " + _units.Count + " 个单元从同一刻起算，当前第 " + _slotNo + " 拍");
@@ -691,8 +712,12 @@ namespace TTTTileStudio
                 try
                 {
                     if (File.Exists(ConfigPath))
-                        return JsonSerializer.Deserialize<SlideConfig>(File.ReadAllText(ConfigPath))
-                               ?? new SlideConfig();
+                    {
+                        var loaded = JsonSerializer.Deserialize<SlideConfig>(File.ReadAllText(ConfigPath))
+                                     ?? new SlideConfig();
+                        loaded.PlayMode = NormalizePlayMode(loaded.PlayMode);
+                        return loaded;
+                    }
                 }
                 catch { System.Threading.Thread.Sleep(30); }
             }
@@ -841,11 +866,14 @@ namespace TTTTileStudio
 
                 BuildLists(cfg);
                 _rounds = 0;
+                bool waitMenu = WaitStartMenu(cfg);
+                _slotNo = waitMenu ? NextSlot() : 0;
+                _lastReloadToken = ReadReloadToken();
                 _lastStartOpen = StartMenuOpen();
                 _closedTicks = _lastStartOpen ? 0 : 2;
                 _epoch = DateTime.MinValue;
+                _openSeenAt = DateTime.MinValue;
                 _lastPushAt = DateTime.MinValue;
-                _primedThisOpen = false;
                 _lastPushed.Clear();
                 if (PlayableCount == 0)
                 {
@@ -862,8 +890,19 @@ namespace TTTTileStudio
                 Save(cfg);
                 ApplyPushOptions(cfg);
                 if (App.DebugLog) App.Log(Tag + "引擎已启动，Enabled 写回 true");
-                if (AnimatePeek) PrimePeekAll(cfg);
-                TickOnce(true);
+                if (waitMenu)
+                {
+                    if (_lastStartOpen) TickOnce(true);
+                }
+                else
+                {
+                    if (AnimatePeek)
+                    {
+                        PrimePeekAll(cfg);
+                        _slotNo = 1;
+                    }
+                    TickOnce(true);
+                }
                 Set(StartMessage(cfg, PlayableCount));
             }
         }
@@ -889,15 +928,15 @@ namespace TTTTileStudio
             }
 
             BuildLists(cfg);
-            _finishingRound = false;
-            _roundTotalSlots = 0;
-            _roundSlotsDone = 0;
             _rounds = 0;
+            bool waitMenu = WaitStartMenu(cfg);
+            _slotNo = waitMenu ? NextSlot() : 0;
+            _lastReloadToken = ReadReloadToken();
             _lastStartOpen = StartMenuOpen();
             _closedTicks = _lastStartOpen ? 0 : 2;
             _epoch = DateTime.MinValue;
+            _openSeenAt = DateTime.MinValue;
             _lastPushAt = DateTime.MinValue;
-            _primedThisOpen = false;
             _lastPushed.Clear();
             if (PlayableCount == 0)
             {
@@ -913,8 +952,19 @@ namespace TTTTileStudio
             cfg.Enabled = true;
             Save(cfg);
             ApplyPushOptions(cfg);
-            if (AnimatePeek) PrimePeekAll(cfg);
-            TickOnce(true);
+            if (waitMenu)
+            {
+                if (_lastStartOpen) TickOnce(true);
+            }
+            else
+            {
+                if (AnimatePeek)
+                {
+                    PrimePeekAll(cfg);
+                    _slotNo = 1;
+                }
+                TickOnce(true);
+            }
 
             if (OtherEngineAlive())
                 BackgroundService.WriteState("running", "界面正在轮播，常驻待命");
@@ -946,7 +996,6 @@ namespace TTTTileStudio
 
         private static void PrimePeekAll(SlideConfig cfg, Dictionary<int, string> current = null)
         {
-            int delay = cfg.ClearPeekDelayMs < 0 ? 0 : cfg.ClearPeekDelayMs;
             var picked = new Dictionary<int, string>();
             if (current != null)
             {
@@ -961,54 +1010,47 @@ namespace TTTTileStudio
             }
 
             var picked4 = new Dictionary<int, TilePicSet>();
+            var pick4 = new Dictionary<int, SizePick>();
             foreach (var kv in _pics4)
             {
                 if (!kv.Value.Any) continue;
+                string cur = null;
+                if (current != null) current.TryGetValue(kv.Key, out cur);
+                var pk = MakePick(kv.Value, kv.Key, 0, cur);
+                if (string.IsNullOrEmpty(pk.Main)) continue;
                 picked4[kv.Key] = kv.Value;
-                if (!picked.ContainsKey(kv.Key))
-                {
-                    string f = kv.Value.Pick("large", 0) ?? kv.Value.Pick("medium", 0);
-                    if (!string.IsNullOrEmpty(f)) picked[kv.Key] = f;
-                }
+                pick4[kv.Key] = pk;
+                if (!picked.ContainsKey(kv.Key)) picked[kv.Key] = pk.Main;
             }
 
             if (picked.Count == 0) return;
             {
                 var warm = new List<string>(picked.Values);
-                foreach (var kv in picked4)
-                    foreach (string size in new[] { "large", "wide", "medium", "small" })
-                    {
-                        string q = kv.Value.Pick(size, 0);
-                        if (!string.IsNullOrWhiteSpace(q)) warm.Add(q);
-                    }
                 TilePusher.PreStage(warm);
             }
-            var opt = new System.Threading.Tasks.ParallelOptions { MaxDegreeOfParallelism = PushParallelism };
 
-            System.Threading.Tasks.Parallel.ForEach(picked, opt, kv =>
+            var ids4 = new List<int>(picked4.Keys);
+            ids4.Sort();
+            foreach (int id in ids4)
             {
-                string aumid = TilePusher.Aumid(StudioPack.PackageName, kv.Key);
+                string aumid = TilePusher.Aumid(StudioPack.PackageName, id);
                 string err;
-                TilePusher.PrimeClear(aumid, delay, out err);
-            });
+                var pk = pick4[id];
+                string mode = ResolveAnimMode(cfg, id);
+                TilePusher.PrimePeekEx(aumid, pk.L, pk.W, pk.M, pk.S, out err, mode);
+            }
 
-            System.Threading.Tasks.Parallel.ForEach(picked, opt, kv =>
+            var idsF = new List<int>();
+            foreach (var kv in picked)
+                if (!picked4.ContainsKey(kv.Key)) idsF.Add(kv.Key);
+            idsF.Sort();
+            foreach (int id in idsF)
             {
-                string aumid = TilePusher.Aumid(StudioPack.PackageName, kv.Key);
+                string aumid = TilePusher.Aumid(StudioPack.PackageName, id);
                 string err;
-
-                string mode = ResolveAnimMode(cfg, kv.Key);
-                if (picked4.TryGetValue(kv.Key, out var st))
-                {
-                    TilePusher.PrimePeekEx(aumid,
-                        st.Pick("large", 0), st.Pick("wide", 0), st.Pick("medium", 0), st.Pick("small", 0),
-                        out err, mode);
-                }
-                else
-                {
-                    TilePusher.PrimePeek(aumid, kv.Value, out err, mode);
-                }
-            });
+                string mode = ResolveAnimMode(cfg, id);
+                TilePusher.PrimePeek(aumid, picked[id], out err, mode);
+            }
 
             foreach (var kv in picked) _lastPushed[kv.Key] = kv.Value;
         }
@@ -1054,12 +1096,6 @@ namespace TTTTileStudio
                 u.Ids.Add(t.Id);
                 _units.Add(u);
             }
-            int maxSlots = 0;
-            foreach (var kv in _perTile) if (kv.Value.Count > maxSlots) maxSlots = kv.Value.Count;
-            foreach (var kv in _pics4)
-                foreach (var list in new[] { kv.Value.Large, kv.Value.Wide, kv.Value.Medium, kv.Value.Small })
-                    if (list != null && list.Count > maxSlots) maxSlots = list.Count;
-            _roundTotalSlots = maxSlots;
           }
         }
 
@@ -1156,6 +1192,16 @@ namespace TTTTileStudio
             FireDynamicChanged();
         }
 
+        public static void MarkNewTileStatic(int tileId)
+        {
+            var c = Load();
+            PutDynamicFlag(c, tileId, false);
+            PutPushFlag(c, tileId, false);
+            Save(c);
+            RefreshRuntime();
+            FireDynamicChanged();
+        }
+
         public static void SetDynamic(int tileId, bool on)
         {
             var c = Load();
@@ -1183,6 +1229,7 @@ namespace TTTTileStudio
 
             RefreshRuntime();
             FireDynamicChanged();
+            try { if (TilePusher.IsPackageInstalled(StudioPack.PackageName)) PackQueue.Queue(); } catch { }
         }
 
         private static void RestoreTile(int tileId, SlideConfig c, out string error)
@@ -1290,6 +1337,7 @@ namespace TTTTileStudio
             }
             RefreshRuntime();
             FireDynamicChanged();
+            try { if (TilePusher.IsPackageInstalled(StudioPack.PackageName)) PackQueue.Queue(); } catch { }
         }
 
         private static void MakeStatic(int tileId, out string error)
@@ -1460,6 +1508,49 @@ namespace TTTTileStudio
             catch { }
         }
 
+        private static string ReadReloadToken()
+        {
+            try
+            {
+                string path = Path.Combine(StudioStore.DataDir, "reload.cmd");
+                return File.Exists(path) ? File.ReadAllText(path).Trim() : null;
+            }
+            catch { return null; }
+        }
+
+        private static string ShownSlotPath => Path.Combine(StudioStore.DataDir, "shown.slot");
+
+        private static long ReadShownSlot()
+        {
+            try
+            {
+                string path = ShownSlotPath;
+                if (File.Exists(path))
+                {
+                    long v;
+                    if (long.TryParse(File.ReadAllText(path).Trim(), out v) && v >= 0) return v;
+                }
+            }
+            catch { }
+            return -1;
+        }
+
+        private static long NextSlot()
+        {
+            long shown = ReadShownSlot();
+            return shown >= 0 ? shown + 1 : 0;
+        }
+
+        private static void SaveShownSlot(long slot)
+        {
+            try { File.WriteAllText(ShownSlotPath, slot.ToString()); } catch { }
+        }
+
+        private static bool WaitStartMenu(SlideConfig cfg)
+        {
+            return cfg != null && cfg.OnlyStartMenu && cfg.Mode != "startmenu" && AnimatePeek;
+        }
+
         private static void StopTimers()
         {
             if (_timer != null)
@@ -1516,14 +1607,15 @@ namespace TTTTileStudio
                     ids.Add(t.Id);
                     paths.Add(p);
                 }
+                SaveShownSlot(0);
                 if (ids.Count == 0) return;
 
                 var opt = new System.Threading.Tasks.ParallelOptions { MaxDegreeOfParallelism = PushParallelism };
                 System.Threading.Tasks.Parallel.For(0, ids.Count, opt, i =>
                 {
                     string aumid = TilePusher.Aumid(StudioPack.PackageName, ids[i]);
-                    string p = paths[i];
-                    TilePusher.PushReplace(aumid, p, p, p, p, "", out _);
+                    string e0;
+                    PushCurrentSize(aumid, ids[i], paths[i], out e0);
                 });
                 App.Log(Tag + "死亡机制：已把 " + ids.Count + " 块推回第一张");
                 if (!string.IsNullOrEmpty(note)) Set(note);
@@ -1531,12 +1623,75 @@ namespace TTTTileStudio
             catch { }
         }
 
+        private struct SizePick
+        {
+            public string L, W, M, S, Main;
+            public int OvL, OvW, OvM, OvS;
+            public string FitL, FitW, FitM, FitS;
+        }
+
+        private static SizePick MakePick(TilePicSet st, int tileId, int tick, string fixedImg = null)
+        {
+            var pk = new SizePick();
+            if (st == null && string.IsNullOrWhiteSpace(fixedImg)) return pk;
+            string kind = StartTileSizeReader.KindFor(tileId);
+            string img = string.IsNullOrWhiteSpace(fixedImg)
+                ? (st != null ? st.Pick(kind, tick) : null)
+                : fixedImg;
+            if (string.IsNullOrWhiteSpace(img)) return pk;
+            var prm = st != null ? st.ParamOf(kind) : new PicParam();
+            int ov = prm.Enabled ? prm.Overlay : 0;
+            string fit = prm.Fit == "contain" ? "contain" : "cover";
+            switch (kind)
+            {
+                case "wide": pk.W = img; pk.OvW = ov; pk.FitW = fit; break;
+                case "large": pk.L = img; pk.OvL = ov; pk.FitL = fit; break;
+                case "small": pk.S = img; pk.OvS = ov; pk.FitS = fit; break;
+                default: pk.M = img; pk.OvM = ov; pk.FitM = fit; break;
+            }
+            pk.Main = img;
+            return pk;
+        }
+
+        private static bool PushCurrentSize(string aumid, int tileId, string img, out string err)
+        {
+            err = null;
+            if (string.IsNullOrWhiteSpace(img)) { err = "没图"; return false; }
+            string k = StartTileSizeReader.KindFor(tileId);
+            return TilePusher.PushReplace(aumid,
+                k == "large" ? img : null,
+                k == "wide" ? img : null,
+                k == "medium" ? img : null,
+                k == "small" ? img : null, "", out err);
+        }
+
+        private static string PushOneSizePlain(string aumid, int tileId, string img, string logKind)
+        {
+            if (string.IsNullOrWhiteSpace(img)) return "没图";
+            string k = StartTileSizeReader.KindFor(tileId);
+            return TilePusher.PushAnimatedEx(aumid,
+                k == "large" ? img : null,
+                k == "wide" ? img : null,
+                k == "medium" ? img : null,
+                k == "small" ? img : null, "fade", 0, logKind);
+        }
+
+        private static string OneSizeXml(int tileId, string img)
+        {
+            string k = StartTileSizeReader.KindFor(tileId);
+            return TilePusher.BuildXmlFrameEx(
+                k == "large" ? img : null,
+                k == "wide" ? img : null,
+                k == "medium" ? img : null,
+                k == "small" ? img : null, false);
+        }
+
         private static string FirstImageFor(SlideConfig c, int tileId)
         {
             if (c.HasPics(tileId))
             {
                 var set = c.PicsOf(tileId);
-                return set.Pick("large", 0) ?? set.Pick("medium", 0);
+                return MakePick(set, tileId, 0).Main;
             }
             var files = ListImages(FolderFor(c, tileId));
             return files.Count > 0 ? files[0] : null;
@@ -1577,14 +1732,6 @@ namespace TTTTileStudio
 
         private static void TickOnce(bool force)
         {
-
-            if (System.Threading.Volatile.Read(ref _primeBusy) != 0)
-            {
-                if (!force) return;
-                DateTime until = DateTime.UtcNow.AddMilliseconds(3000);
-                while (DateTime.UtcNow < until && System.Threading.Volatile.Read(ref _primeBusy) != 0)
-                    System.Threading.Thread.Sleep(25);
-            }
             if (!EnterTick(force)) return;
             try
             {
@@ -1638,9 +1785,8 @@ namespace TTTTileStudio
                     string pl = p, pw = p, pm = p, ps = p;
                     if (job.Pics[j] != null)
                     {
-                        var st = job.Pics[j]; int k = job.Slots[j];
-                        pl = st.Pick("large", k); pw = st.Pick("wide", k);
-                        pm = st.Pick("medium", k); ps = st.Pick("small", k);
+                        var pk = MakePick(job.Pics[j], job.Ids[j], job.Slots[j]);
+                        pl = pk.L; pw = pk.W; pm = pk.M; ps = pk.S;
                     }
                     TilePusher.PushSilentFix(
                         TilePusher.Aumid(StudioPack.PackageName, job.Ids[j]),
@@ -1712,7 +1858,14 @@ namespace TTTTileStudio
                     BuildLists(_cfg);
                 }
 
+                bool modeChanged = !string.Equals(_cfg.PlayMode, disk.PlayMode, StringComparison.OrdinalIgnoreCase);
                 _cfg.PlayMode = disk.PlayMode;
+                if (modeChanged)
+                {
+                    int modeMs = PlayIntervalMs(_cfg, _units != null ? _units.Count : 0);
+                    if (_units != null) foreach (var u in _units) u.IntervalMs = modeMs;
+                    AnchorAll(DateTime.Now);
+                }
 
                 if (_cfg.BeatMs != disk.BeatMs || _cfg.BeatSafety != disk.BeatSafety)
                 {
@@ -1760,15 +1913,12 @@ namespace TTTTileStudio
                             _lastReloadToken = token;
                             BuildLists(_cfg);
                             AnchorAll(DateTime.Now);
-                            _slotNo = 0;
+                            _slotNo = NextSlot();
                             foreach (var u in _units) { u.Cursor = 0; u.Pushed = 0; }
                             _lastPushed.Clear();
                             ClearHealQueue();
                             App.Log(Tag + "收到重建令牌 " + token + "：按新编排重建PlayMode="
                                 + _cfg.PlayMode + " AnimMode=" + _cfg.AnimMode + "");
-                            PlaybackLog.Write("reload", "token", token,
-                                "playMode", _cfg.PlayMode ?? "sync", "anim", _cfg.AnimMode ?? "peek",
-                                "slot", _slotNo, "tiles", _units != null ? _units.Count : 0);
                         }
                     }
                 }
@@ -1790,8 +1940,7 @@ namespace TTTTileStudio
                 {
                     string aumid = TilePusher.Aumid(StudioPack.PackageName, sids[i]);
                     string e2;
-                    string p = spaths[i];
-                    TilePusher.PushReplace(aumid, p, p, p, p, "", out e2);
+                    PushCurrentSize(aumid, sids[i], spaths[i], out e2);
                 });
                 if (App.DebugLog) App.Log(Tag + "补推同一张 " + sids.Count + " 块让首遍慢的那块跟上");
             }
@@ -1811,7 +1960,7 @@ namespace TTTTileStudio
                         {
                             Aumid = TilePusher.Aumid(StudioPack.PackageName, rIds[i]),
                             OldImage = old, NewImage = rPaths[i], TileId = rIds[i],
-                            Mode = "flip"
+                            Mode = "flip", ReadyXml = OneSizeXml(rIds[i], rPaths[i])
                         });
                     }
                     int rgap = _cfg.PeekFrameGapMs < 60 ? 60 : _cfg.PeekFrameGapMs;
@@ -1833,8 +1982,18 @@ namespace TTTTileStudio
                 bool open = StartMenuOpen();
                 bool wasOpen = _lastStartOpen;
                 _lastStartOpen = open;
-                if (!open || wasOpen) return;
-                AnchorAll(now);
+                if (!open)
+                {
+                    _openSeenAt = DateTime.MinValue;
+                    return;
+                }
+                if (!wasOpen)
+                {
+                    _openSeenAt = now;
+                    AnchorAll(now);
+                }
+                int menuSettle = Math.Max(MinStartMenuSettleMs, _cfg.StartMenuSettleMs < 0 ? 0 : _cfg.StartMenuSettleMs);
+                if (_openSeenAt != DateTime.MinValue && (now - _openSeenAt).TotalMilliseconds < menuSettle) return;
             }
 
 
@@ -1849,69 +2008,28 @@ namespace TTTTileStudio
                 {
                     if (!open)
                     {
-                        bool wasOpen = _lastStartOpen;
-                        _lastStartOpen = false;
-                        _closedTicks++;
-                        if (_slotNo < _roundTotalSlots && !_finishingRound)
+                        if (_lastStartOpen)
                         {
-                            _finishingRound = true;
-                            _roundSlotsDone = (int)_slotNo;
-                            _beatNextAt = DateTime.Now.AddMilliseconds(Math.Max(500, RealBeatMs(_cfg, _units.Count)));
-                        }
-                        if (!_finishingRound)
-                        {
+                            _lastStartOpen = false;
                             _openSeenAt = DateTime.MinValue;
                             _epoch = DateTime.MinValue;
                             _replayIds = null; _replayPaths = null; _replayAt = DateTime.MinValue;
-                            if (wasOpen && _cfg.ResetOnOpen && !_primedThisOpen)
-                            {
-                                _primedThisOpen = true;
-                                System.Threading.Interlocked.Exchange(ref _primeBusy, 1);
-                                System.Threading.Tasks.Task.Run(() =>
-                                {
-                                    try
-                                    {
-                                        var keep = new Dictionary<int, string>();
-                                        foreach (var kv in _lastPushed)
-                                            if (!string.IsNullOrWhiteSpace(kv.Value)) keep[kv.Key] = kv.Value;
-                                        PrimePeekAll(_cfg, keep);
-                                    }
-                                    catch (Exception ex) { App.CrashLog("关菜单清队列失败：" + ex.Message); }
-                                    finally { System.Threading.Volatile.Write(ref _primeBusy, 0); }
-                                });
-                            }
-                            return;
                         }
-                        _openSeenAt = DateTime.MinValue;
+                        return;
                     }
-                    else
+                    _closedTicks = 0;
+                    bool rising = !_lastStartOpen;
+                    _lastStartOpen = true;
+                    if (rising)
                     {
-                        _closedTicks = 0;
-                        bool rising = !_lastStartOpen;
-                        _lastStartOpen = true;
-                        if (_finishingRound) _finishingRound = false;
-                        if (rising)
-                        {
-                            _openSeenAt = now;
-                            _epoch = DateTime.MinValue;
-                            _primedThisOpen = false;
-                            foreach (var u in _units) u.Pushed = 0;
-                        }
+                        _openSeenAt = now;
+                        _epoch = DateTime.MinValue;
+                        foreach (var u in _units) u.Pushed = 0;
                     }
-
                     if (_openSeenAt == DateTime.MinValue) _openSeenAt = now.AddMilliseconds(-1000);
                     double since = (now - _openSeenAt).TotalMilliseconds;
-                    int settle = _cfg.StartMenuSettleMs < 0 ? 0 : _cfg.StartMenuSettleMs;
-                    if (!open && _finishingRound)
-                    {
-                        // 后台收尾：跳过菜单等待，直接按节拍把剩下的图推完
-                    }
-                    else if (!_lastStartOpen || since < settle) return;
-
-
-
-
-
+                    int settle = Math.Max(MinStartMenuSettleMs, _cfg.StartMenuSettleMs < 0 ? 0 : _cfg.StartMenuSettleMs);
+                    if (since < settle) return;
                 }
                 else
                 {
@@ -1952,7 +2070,7 @@ namespace TTTTileStudio
 
 
 
-            string playMode = string.IsNullOrWhiteSpace(_cfg.PlayMode) ? "sync" : _cfg.PlayMode;
+            string playMode = NormalizePlayMode(_cfg.PlayMode);
 
             var ordered = new List<PlayUnit>(_units);
             ordered.Sort((a, b) =>
@@ -1962,28 +2080,10 @@ namespace TTTTileStudio
                 return ia.CompareTo(ib);
             });
 
-            if (now < _beatNextAt)
-            {
-                if (_finishingRound && _roundSlotsDone >= _roundTotalSlots)
-                {
-                    _finishingRound = false;
-                    Stop();
-                    Set("本轮剩余图片已在后台推完。");
-                }
-                return;
-            }
+            if (now < _beatNextAt) return;
             lock (_healLock)
             {
-                if (_healQueue.Count > 0)
-                {
-                    if (_finishingRound && _roundSlotsDone >= _roundTotalSlots)
-                    {
-                        _finishingRound = false;
-                        Stop();
-                        Set("本轮剩余图片已在后台推完。");
-                    }
-                    return;
-                }
+                if (_healQueue.Count > 0) return;
             }
 
             foreach (var u in ordered)
@@ -2000,7 +2100,7 @@ namespace TTTTileStudio
                         if (_pics4.TryGetValue(id, out var set4r) && set4r.Any)
                         {
                             pushIds.Add(id); pushPics.Add(set4r); pushSlots.Add(idx);
-                            pushPaths.Add(set4r.Pick("large", idx) ?? set4r.Pick("medium", idx));
+                            pushPaths.Add(MakePick(set4r, id, idx).Main);
                             continue;
                         }
                         if (!_perTile.TryGetValue(id, out var fr) || fr.Count == 0) continue;
@@ -2015,7 +2115,7 @@ namespace TTTTileStudio
                         if (_pics4.TryGetValue(id, out var set4) && set4.Any)
                         {
                             pushIds.Add(id); pushPics.Add(set4); pushSlots.Add(idx);
-                            pushPaths.Add(set4.Pick("large", idx) ?? set4.Pick("medium", idx));
+                            pushPaths.Add(MakePick(set4, id, idx).Main);
                             continue;
                         }
                         if (!_perTile.TryGetValue(id, out var files) || files.Count == 0) continue;
@@ -2044,16 +2144,9 @@ namespace TTTTileStudio
             }
 
             {
-                var warm = new List<string>(pushPaths.Count * 4);
+                var warm = new List<string>(pushPaths.Count);
                 for (int i = 0; i < pushIds.Count; i++)
-                {
-                    if (pushPics[i] == null) { warm.Add(pushPaths[i]); continue; }
-                    foreach (string size in new[] { "large", "wide", "medium", "small" })
-                    {
-                        string q = pushPics[i].Pick(size, pushSlots[i]);
-                        if (!string.IsNullOrWhiteSpace(q)) warm.Add(q);
-                    }
-                }
+                    if (!string.IsNullOrWhiteSpace(pushPaths[i])) warm.Add(pushPaths[i]);
                 TilePusher.PreStage(warm);
             }
 
@@ -2079,35 +2172,21 @@ namespace TTTTileStudio
                     string aerr = null;
                     if (pushPics[i] != null && mode == "flip" && _cfg.FlipBatchSync)
                     {
-                        var st = pushPics[i];
-                        var pl = st.ParamOf("large");
-                        var pw = st.ParamOf("wide");
-                        var pm = st.ParamOf("medium");
-                        var ps = st.ParamOf("small");
-                        int k = pushSlots[i];
+                        var pk = MakePick(pushPics[i], pushIds[i], pushSlots[i]);
                         readyXml[i] = TilePusher.BuildXmlFrameEx(
-                            st.Pick("large", k), st.Pick("wide", k), st.Pick("medium", k), st.Pick("small", k),
-                            false,
-                            pl.Enabled ? pl.Overlay : 0, pw.Enabled ? pw.Overlay : 0,
-                            pm.Enabled ? pm.Overlay : 0, ps.Enabled ? ps.Overlay : 0,
-                            pl.Fit, pw.Fit, pm.Fit, ps.Fit);
+                            pk.L, pk.W, pk.M, pk.S, false,
+                            pk.OvL, pk.OvW, pk.OvM, pk.OvS,
+                            pk.FitL, pk.FitW, pk.FitM, pk.FitS);
                         lock (batchSync) batchIdx.Add(i);
                         return;
                     }
                     else if (pushPics[i] != null)
                     {
-                        var st = pushPics[i];
-                        var pl = st.ParamOf("large");
-                        var pw = st.ParamOf("wide");
-                        var pm = st.ParamOf("medium");
-                        var ps = st.ParamOf("small");
-                        int k = pushSlots[i];
-                        aerr = TilePusher.PushAnimatedEx(aumid,
-                            st.Pick("large", k), st.Pick("wide", k), st.Pick("medium", k), st.Pick("small", k),
+                        var pk = MakePick(pushPics[i], pushIds[i], pushSlots[i]);
+                        aerr = TilePusher.PushAnimatedEx(aumid, pk.L, pk.W, pk.M, pk.S,
                             mode, 0, "SWITCH",
-                            pl.Enabled ? pl.Overlay : 0, pw.Enabled ? pw.Overlay : 0,
-                            pm.Enabled ? pm.Overlay : 0, ps.Enabled ? ps.Overlay : 0,
-                            pl.Fit, pw.Fit, pm.Fit, ps.Fit);
+                            pk.OvL, pk.OvW, pk.OvM, pk.OvS,
+                            pk.FitL, pk.FitW, pk.FitM, pk.FitS);
                     }
                     else if (mode == "peek" || _cfg.FlipBatchSync)
                     {
@@ -2120,7 +2199,7 @@ namespace TTTTileStudio
                         aerr = TilePusher.PushAnimated(aumid, p, mode, 0, "SWITCH");
                     }
 
-                    bool okPush = aerr == null || TilePusher.PushReplace(aumid, p, p, p, p, "", out e2);
+                    bool okPush = aerr == null || PushCurrentSize(aumid, pushIds[i], p, out e2);
                     if (okPush)
                     {
                         stamps[i] = sw.ElapsedMilliseconds; landed[i] = true;
@@ -2159,6 +2238,7 @@ namespace TTTTileStudio
                     int reps = _cfg.PeekFrameRepeats < 1 ? 1 : _cfg.PeekFrameRepeats;
                     string flipTag, peekTag;
                     string perr;
+                    List<int> batchFailed = null;
 
 
                     bool waterfall = string.Equals(playMode, "rotate", StringComparison.OrdinalIgnoreCase)
@@ -2172,35 +2252,45 @@ namespace TTTTileStudio
                         string errAll = null;
                         int cg = _cfg.CascadeGapMs > 0
                             ? Math.Min(2000, _cfg.CascadeGapMs)
-                            : 350;  // 轮播默认逐块错开 350ms，保证肉眼能看到「一块接一块」
+                            : 350;
                         for (int k = 0; k < order.Count; k++)
                         {
                             if (k > 0) System.Threading.Thread.Sleep(cg);
                             var one = order[k];
-                            string e1 = TilePusher.PushPlain(one.Aumid, one.NewImage, "cascade", out _);
+                            string e1 = PushOneSizePlain(one.Aumid, one.TileId, one.NewImage, "cascade");
                             if (e1 != null) errAll = e1;
                         }
                         perr = errAll;
                         flipTag = null; peekTag = null;
+                        if (errAll != null)
+                        {
+                            batchFailed = new List<int>();
+                            for (int b = 0; b < batchIdx.Count; b++) batchFailed.Add(b);
+                        }
                         PlaybackLog.Write("cascade_plain", "tiles", order.Count, "gapMs", cg);
                     }
                     else
                     {
 
-                        perr = TilePusher.PushPeekPairBatch(pairs, gap, reps, out flipTag, out peekTag);
+                        perr = TilePusher.PushPeekPairBatch(pairs, gap, reps, out flipTag, out peekTag, out batchFailed);
                     }
-                    foreach (int i in batchIdx)
+                    var failedSet = new HashSet<int>();
+                    if (batchFailed != null) foreach (int b in batchFailed) failedSet.Add(b);
+                    for (int b = 0; b < batchIdx.Count; b++)
                     {
+                        int i = batchIdx[b];
                         stamps[i] = sw.ElapsedMilliseconds;
-                        if (perr == null) { landed[i] = true; System.Threading.Interlocked.Increment(ref okAll); }
+                        if (failedSet.Contains(b)) continue;
+                        landed[i] = true;
+                        System.Threading.Interlocked.Increment(ref okAll);
+                        _lastPushed[pushIds[i]] = pushPaths[i];
                     }
-                    if (perr == null)
-                        foreach (int i in batchIdx) _lastPushed[pushIds[i]] = pushPaths[i];
                     if (App.DebugLog)
                         PlaybackLog.Write("batch_sync", "tiles", batchIdx.Count,
-                            "gap", gap, "reps", reps, "waterfall", waterfall ? 1 : 0, "err", perr ?? "");
+                            "gap", gap, "reps", reps, "waterfall", waterfall ? 1 : 0,
+                            "failed", failedSet.Count, "err", perr ?? "");
 
-                    if (perr == null)
+                    if (failedSet.Count == 0)
                     {
                         var flIds = new List<int>(); var flPaths = new List<string>();
                         var flPics = new List<TilePicSet>(); var flSlots = new List<int>();
@@ -2216,22 +2306,31 @@ namespace TTTTileStudio
                     batchIdx.Clear();
                 }
 
-                for (int i = 0; i < pushIds.Count; i++)
+                var pending = new List<int>();
+                for (int i = 0; i < pushIds.Count; i++) if (!landed[i]) pending.Add(i);
+                for (int attempt = 0; attempt <= BeatMaxRetry && pending.Count > 0; attempt++)
                 {
-                    if (landed[i]) continue;
-                    if (pushPics[i] == null) continue;   // 单图块一律走整批，不在这里补推
-                    if (!string.IsNullOrEmpty(readyXml[i])) continue; // 四档 flip 块也走整批；批推失败交给 beat_fail 整拍重试，保持四档一致
-                    string aumid = TilePusher.Aumid(StudioPack.PackageName, pushIds[i]);
-                    string e2;
-                    string p = pushPaths[i];
-                    if (TilePusher.PushReplace(aumid, p, p, p, p, "", out e2))
+                    if (attempt > 0) System.Threading.Thread.Sleep(BeatRetryGapMs);
+                    var still = new List<int>();
+                    foreach (int i in pending)
                     {
-                        landed[i] = true;
-                        stamps[i] = sw.ElapsedMilliseconds;
-                        okAll++;
+                        string aumid = TilePusher.Aumid(StudioPack.PackageName, pushIds[i]);
+                        string p = pushPaths[i];
+                        string e2;
+                        if (PushCurrentSize(aumid, pushIds[i], p, out e2))
+                        {
+                            landed[i] = true;
+                            stamps[i] = sw.ElapsedMilliseconds;
+                            System.Threading.Interlocked.Increment(ref okAll);
+                            _lastPushed[pushIds[i]] = p;
+                        }
+                        else
+                        {
+                            still.Add(i);
+                            if (App.DebugLog) App.Log("补推仍失败 T" + pushIds[i] + "：" + e2);
+                        }
                     }
-                    else if (App.DebugLog)
-                        App.Log("补推仍失败 T" + pushIds[i] + "：" + e2);
+                    pending = still;
                 }
                 ok = okAll;
 
@@ -2262,35 +2361,14 @@ namespace TTTTileStudio
             bool beatOk = (ok == total) && total > 0;
             if (!beatOk)
             {
-                _beatRetry++;
-                PlaybackLog.Write("beat_fail", "slot", _slotNo, "ok", ok, "total", total,
-                    "retry", _beatRetry);
-                if (_beatRetry <= BeatMaxRetry)
-                {
-
-                    _beatNextAt = DateTime.Now.AddMilliseconds(BeatRetryGapMs);
-                    _rounds++;
-                    return;
-                }
+                PlaybackLog.Write("beat_fail", "slot", _slotNo, "ok", ok, "total", total);
                 if (App.DebugLog)
-                    App.Log(Tag + "第 " + _slotNo + " 拍重试 " + BeatMaxRetry + " 次仍不全，放行");
+                    App.Log(Tag + "第 " + _slotNo + " 拍 " + (total - ok) + " 块补推仍未上，照常进入下一拍");
             }
 
-            _beatRetry = 0;
+            SaveShownSlot(_slotNo);
             _slotNo++;
             _rounds++;
-            if (_finishingRound)
-            {
-                _roundSlotsDone = (int)_slotNo;
-                if (_roundSlotsDone >= _roundTotalSlots)
-                {
-                    _finishingRound = false;
-                    Stop();
-                    Set("本轮剩余图片已在后台推完。");
-                    return;
-                }
-            }
-
 
             int healRounds = Math.Max(0, _cfg.FlipHealRounds);
             int healSpan = healRounds > 0 ? healRounds * Math.Max(200, _cfg.FlipHealGapMs) : 0;

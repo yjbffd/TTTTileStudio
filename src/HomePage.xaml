@@ -55,7 +55,7 @@
                             <ColumnDefinition Width="Auto" />
                             <ColumnDefinition Width="Auto" />
                         </Grid.ColumnDefinitions>
-                        <TextBox x:Name="TxtCommand" PlaceholderText="选一个程序 / 文件夹，或填一个网址"
+                        <TextBox x:Name="TxtCommand" PlaceholderText="启动命令或路径"
                                  AllowDrop="True" DragOver="OnCommandDragOver" Drop="OnCommandDrop"
                                  LostFocus="OnCommandLostFocus" />
                         <Button Grid.Column="1" Content="程序" Click="OnPickCommandClick" Padding="12,5,12,5" />

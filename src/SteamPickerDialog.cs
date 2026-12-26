@@ -134,11 +134,8 @@ namespace TTTTileStudio
             var list = new List<SteamApp>();
             try
             {
-                string steam = Registry.GetValue(
-                    @"HKEY_CURRENT_USER\Software\Valve\Steam", "SteamPath", null) as string;
-                if (string.IsNullOrEmpty(steam) || !Directory.Exists(steam))
-                    steam = @"C:\Program Files (x86)\Steam";
-                if (!Directory.Exists(steam)) { _cache = list; return list; }
+                string steam = SteamRoot();
+                if (steam.Length == 0) { _cache = list; return list; }
 
                 var libs = CollectLibraries(steam);
                 var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -168,6 +165,40 @@ namespace TTTTileStudio
             }
             catch { }
             return list;
+        }
+
+
+        private static string SteamRoot()
+        {
+            string[] regPaths =
+            {
+                @"HKEY_CURRENT_USER\Software\Valve\Steam",
+                @"HKEY_LOCAL_MACHINE\SOFTWARE\WOW6432Node\Valve\Steam",
+                @"HKEY_LOCAL_MACHINE\SOFTWARE\Valve\Steam"
+            };
+            string[] regNames = { "SteamPath", "InstallPath", "InstallPath" };
+            for (int i = 0; i < regPaths.Length; i++)
+            {
+                try
+                {
+                    string s = Registry.GetValue(regPaths[i], regNames[i], null) as string;
+                    if (!string.IsNullOrEmpty(s) && Directory.Exists(s)) return s;
+                }
+                catch { }
+            }
+            try
+            {
+                string pf86 = Environment.GetEnvironmentVariable("ProgramFiles(x86)");
+                if (string.IsNullOrEmpty(pf86))
+                    pf86 = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86);
+                if (!string.IsNullOrEmpty(pf86))
+                {
+                    string s = Path.Combine(pf86, "Steam");
+                    if (Directory.Exists(s)) return s;
+                }
+            }
+            catch { }
+            return "";
         }
 
         private static List<string> CollectLibraries(string steam)
@@ -204,11 +235,8 @@ namespace TTTTileStudio
             try
             {
                 if (string.IsNullOrWhiteSpace(appId)) return "";
-                string steam = Registry.GetValue(
-                    @"HKEY_CURRENT_USER\Software\Valve\Steam", "SteamPath", null) as string;
-                if (string.IsNullOrEmpty(steam) || !Directory.Exists(steam))
-                    steam = @"C:\Program Files (x86)\Steam";
-                if (!Directory.Exists(steam)) return "";
+                string steam = SteamRoot();
+                if (steam.Length == 0) return "";
 
                 var libs = CollectLibraries(steam);
 

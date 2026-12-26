@@ -14,7 +14,22 @@ namespace TTTTileStudio
     public static class Uninstaller
     {
         public const string ArpKeyPath = @"Software\Microsoft\Windows\CurrentVersion\Uninstall\TTTTileStudio";
-        public const string PublicTileDir = @"C:\Users\Public\TTTTileStudio";
+
+        public static string PublicTileDir
+        {
+            get
+            {
+                try
+                {
+                    string pub = Environment.GetEnvironmentVariable("PUBLIC");
+                    if (!string.IsNullOrWhiteSpace(pub)) return Path.Combine(pub, "TTTTileStudio");
+                    string common = Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData);
+                    if (!string.IsNullOrWhiteSpace(common)) return Path.Combine(common, "TTTTileStudio");
+                }
+                catch { }
+                return Path.Combine(Path.GetTempPath(), "TTTTileStudio");
+            }
+        }
 
         public static void EnsureArpEntry()
         {
@@ -26,7 +41,7 @@ namespace TTTTileStudio
                     if (k == null) return;
                     k.SetValue("DisplayName", "TTTTile Studio");
                     k.SetValue("DisplayIcon", exe);
-                    k.SetValue("DisplayVersion", "1.0");
+                    k.SetValue("DisplayVersion", "1.0.1");
                     k.SetValue("Publisher", "TTTTile Studio");
                     k.SetValue("InstallLocation", AppContext.BaseDirectory);
                     k.SetValue("UninstallString", "\"" + exe + "\" /uninstall");

@@ -16,7 +16,11 @@ namespace TTTTileStudio
         public const string Publisher = "CN=TTTTile Identity";
         private static string CertPassword { get; set; } = "";
 
-        private static string TileName(int id) { return "T" + id; }
+        private static string TileName(TileEntry t)
+        {
+            string n = StudioStore.ShowName(t);
+            return string.IsNullOrWhiteSpace(n) ? ("T" + t.Id) : n.Trim();
+        }
 
         public static readonly List<string> Log = new List<string>();
 
@@ -34,7 +38,15 @@ namespace TTTTileStudio
             "Microsoft.Windows.Build.Appx.OpcServices.dll.manifest"
         };
 
+        private static readonly object _buildLock = new object();
+
         public static bool Build(StudioConfig cfg, out string error)
+        {
+
+            lock (_buildLock) return BuildCore(cfg, out error);
+        }
+
+        private static bool BuildCore(StudioConfig cfg, out string error)
         {
             error = null;
             Log.Clear();
@@ -160,18 +172,34 @@ namespace TTTTileStudio
             }
         }
 
+
+
         private static void EnsureLocalCert()
         {
             string pfx = Path.Combine(PackageDir, "cert.pfx");
             string cer = Path.Combine(PackageDir, "cert.cer");
             string stampFile = Path.Combine(StudioStore.DataDir, "cert.thumb");
+            string pwdFile = Path.Combine(StudioStore.DataDir, "cert.pwd");
             try
             {
+                if (string.IsNullOrEmpty(CertPassword) && File.Exists(pwdFile))
+                    CertPassword = File.ReadAllText(pwdFile).Trim();
+
                 if (File.Exists(pfx) && File.Exists(cer) && File.Exists(stampFile))
                 {
                     using (var existing = new X509Certificate2(pfx, CertPassword))
                     {
-                        if (existing.Thumbprint == File.ReadAllText(stampFile).Trim()
+                        bool validBc = false;
+                        foreach (var ext in existing.Extensions)
+                        {
+                            if (ext is X509BasicConstraintsExtension bc)
+                            {
+                                validBc = !bc.CertificateAuthority;
+                                break;
+                            }
+                        }
+                        if (validBc
+                            && existing.Thumbprint == File.ReadAllText(stampFile).Trim()
                             && existing.NotAfter > DateTime.Now.AddDays(30))
                             return;
                     }
@@ -183,7 +211,7 @@ namespace TTTTileStudio
             using (var rsa = RSA.Create(2048))
             {
                 var req = new CertificateRequest(Publisher, rsa, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
-                req.CertificateExtensions.Add(new X509BasicConstraintsExtension(true, false, 0, true));
+                req.CertificateExtensions.Add(new X509BasicConstraintsExtension(false, false, 0, true));
                 req.CertificateExtensions.Add(new X509KeyUsageExtension(
                     X509KeyUsageFlags.DigitalSignature | X509KeyUsageFlags.KeyEncipherment, true));
                 req.CertificateExtensions.Add(new X509EnhancedKeyUsageExtension(
@@ -194,6 +222,7 @@ namespace TTTTileStudio
                     File.WriteAllBytes(pfx, cert.Export(X509ContentType.Pfx, pwd));
                     File.WriteAllBytes(cer, cert.Export(X509ContentType.Cert));
                     File.WriteAllText(stampFile, cert.Thumbprint);
+                    File.WriteAllText(pwdFile, pwd, new UTF8Encoding(false));
                     CertPassword = pwd;
                 }
             }
@@ -541,6 +570,7 @@ namespace TTTTileStudio
             return true;
         }
 
+
         private static string BuildManifest(StudioConfig cfg)
         {
             var sb = new StringBuilder();
@@ -579,7 +609,7 @@ namespace TTTTileStudio
 
             foreach (var t in cfg.Tiles)
             {
-                string n = TileName(t.Id);
+                string n = System.Security.SecurityElement.Escape(TileName(t));
                 string id = t.Id.ToString();
                 sb.AppendLine("    <Application Id=\"Tile" + id + "\" Executable=\"Tiles\\T" + id + "\\Tile.exe\"");
                 sb.AppendLine("      uap10:TrustLevel=\"mediumIL\" uap10:RuntimeBehavior=\"win32App\">");
@@ -612,8 +642,9 @@ namespace TTTTileStudio
             try { if (File.Exists(f)) int.TryParse(File.ReadAllText(f).Trim(), out n); } catch { }
             n++;
             try { File.WriteAllText(f, n.ToString()); } catch { }
-            return "1.0.0." + n;
+            return "1.0.1." + n;
         }
+
 
         private static string InstallPs1()
         {

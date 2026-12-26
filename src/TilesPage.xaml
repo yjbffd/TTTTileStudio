@@ -85,14 +85,14 @@
                 </Border>
 
                 <StackPanel Grid.Column="1" Spacing="8">
-                    <TextBlock Text="选中上面一块磁贴，就能在这里改名字和图标" FontWeight="SemiBold" FontSize="14" />
+                    <TextBlock Text="磁贴详情" FontWeight="SemiBold" FontSize="14" />
 
                     <TextBlock x:Name="TxtCmd" Opacity="0.6" FontSize="12" TextTrimming="CharacterEllipsis"
                                Text="启动目标：—" />
 
                     <StackPanel Orientation="Horizontal" Spacing="8">
                         <TextBlock Text="磁贴名字" VerticalAlignment="Center" FontSize="13" />
-                        <TextBox x:Name="TxtName" Width="220" PlaceholderText="先点列表里的一块" />
+                        <TextBox x:Name="TxtName" Width="220" PlaceholderText="磁贴名称" />
                         <Button x:Name="BtnRename" Content="改名" Click="OnRenameClick" IsEnabled="False" />
                     </StackPanel>
 

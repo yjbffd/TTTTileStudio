@@ -324,6 +324,7 @@ namespace TTTTileStudio
 
         public static void WriteIcon(string imagePath, string icoPath)
         {
+
             using (var src = new Bitmap(imagePath))
             {
                 int[] sizes = { 16, 32, 48, 64, 128, 256 };
@@ -333,10 +334,14 @@ namespace TTTTileStudio
                     using (var bmp = new Bitmap(s, s, PixelFormat.Format32bppArgb))
                     using (var g = Graphics.FromImage(bmp))
                     {
+                        g.Clear(Color.Transparent);
                         g.InterpolationMode = InterpolationMode.HighQualityBicubic;
                         g.SmoothingMode = SmoothingMode.HighQuality;
                         g.PixelOffsetMode = PixelOffsetMode.HighQuality;
-                        g.DrawImage(src, new Rectangle(0, 0, s, s));
+                        double k = Math.Min((double)s / src.Width, (double)s / src.Height);
+                        int dw = Math.Max(1, (int)Math.Round(src.Width * k));
+                        int dh = Math.Max(1, (int)Math.Round(src.Height * k));
+                        g.DrawImage(src, new Rectangle((s - dw) / 2, (s - dh) / 2, dw, dh));
                         frames.Add(ToPng(bmp));
                     }
                 }
@@ -550,10 +555,11 @@ namespace TTTTileStudio
 
             if (hIcon == IntPtr.Zero) return null;
 
+            Bitmap bmp = null;
             try
             {
                 int size = IconSize(hIcon);
-                var bmp = new Bitmap(size, size, PixelFormat.Format32bppArgb);
+                bmp = new Bitmap(size, size, PixelFormat.Format32bppArgb);
                 using (var g = Graphics.FromImage(bmp))
                 {
                     IntPtr hdc = g.GetHdc();
@@ -562,7 +568,11 @@ namespace TTTTileStudio
                 }
                 return bmp;
             }
-            catch { return null; }
+            catch
+            {
+                if (bmp != null) bmp.Dispose();
+                return null;
+            }
             finally { DestroyIcon(hIcon); }
         }
 

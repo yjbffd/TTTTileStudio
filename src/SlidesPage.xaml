@@ -6,7 +6,8 @@
     xmlns:local="using:TTTTileStudio"
     Background="{ThemeResource ApplicationPageBackgroundThemeBrush}">
 
-    <ScrollViewer HorizontalScrollBarVisibility="Disabled">
+    <ScrollViewer HorizontalScrollBarVisibility="Disabled" AllowDrop="True"
+                  DragOver="OnFolderDragOver" Drop="OnFolderDrop">
         <StackPanel Padding="40,30,40,50" Spacing="22" HorizontalAlignment="Stretch">
 
             <TextBlock Text="幻灯片" FontSize="30" FontWeight="SemiBold" />
@@ -30,17 +31,8 @@
             <Border Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
                     BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
                     BorderThickness="1" CornerRadius="8" Padding="18">
-                <Grid ColumnSpacing="24" RowSpacing="16">
-                    <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="Auto" MinWidth="230" />
-                        <ColumnDefinition Width="*" />
-                    </Grid.ColumnDefinitions>
-                    <Grid.RowDefinitions>
-                        <RowDefinition Height="Auto" />
-                        <RowDefinition Height="Auto" />
-                    </Grid.RowDefinitions>
-
-                    <StackPanel Grid.Row="0" Grid.Column="0" Orientation="Horizontal" Spacing="12" VerticalAlignment="Center">
+                <StackPanel Spacing="12">
+                    <StackPanel Orientation="Horizontal" Spacing="12" VerticalAlignment="Center">
                         <TextBlock Text="播放编排" FontSize="13" Opacity="0.85" VerticalAlignment="Center" />
                         <ComboBox x:Name="CmbPlayMode" Width="130" SelectedIndex="0"
                                   SelectionChanged="OnPlayModeChanged">
@@ -48,121 +40,11 @@
                             <ComboBoxItem Content="轮播" />
                         </ComboBox>
                     </StackPanel>
-
-                    <StackPanel Grid.Row="1" Grid.Column="0" Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
+                    <StackPanel Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
                         <Button x:Name="BtnGlobalFolder" Content="添加文件夹" Click="OnPickGlobalFolder"
                                 VerticalAlignment="Center" />
                     </StackPanel>
-
-                    <StackPanel Grid.Row="0" Grid.Column="1" Grid.RowSpan="2" Spacing="6" VerticalAlignment="Center">
-                        <TextBlock Text="图片文件夹" FontSize="12" Opacity="0.78" />
-                        <TextBlock x:Name="TxtGlobalFolder" Text="" FontSize="12" Opacity="0.7"
-                                   TextWrapping="Wrap" IsTextSelectionEnabled="True" />
-                    </StackPanel>
-
-                    <!-- 高级参数已注释（最大宽度布局、去提示、保存按钮占满），需要时取消注释即可恢复
-                    <Expander x:Name="ExpGlobal" Header="全局参数" IsExpanded="False" HorizontalAlignment="Stretch">
-                        <StackPanel Spacing="28" Padding="0,20,0,0" HorizontalAlignment="Stretch">
-
-                            <StackPanel Spacing="10" HorizontalAlignment="Stretch">
-                                <StackPanel Orientation="Horizontal" Spacing="12">
-                                    <TextBlock Text="换图节拍" FontSize="14" VerticalAlignment="Center" Width="120" />
-                                    <TextBlock x:Name="TxtBeatValue" Text="" FontSize="16" FontWeight="SemiBold"
-                                               VerticalAlignment="Center" Foreground="#E83E8C" Width="100" />
-                                </StackPanel>
-                                <Slider x:Name="SldBeatMs" Minimum="6000" Maximum="20000" StepFrequency="500"
-                                        TickFrequency="1000" SnapsTo="Ticks" HorizontalAlignment="Stretch"
-                                        ValueChanged="OnBeatSliderChanged" />
-                            </StackPanel>
-
-                            <StackPanel Spacing="10" HorizontalAlignment="Stretch">
-                                <StackPanel Orientation="Horizontal" Spacing="12">
-                                    <TextBlock Text="稳度" FontSize="14" VerticalAlignment="Center" Width="120" />
-                                    <TextBlock x:Name="TxtSafetyValue" Text="" FontSize="16" FontWeight="SemiBold"
-                                               VerticalAlignment="Center" Foreground="#E83E8C" Width="100" />
-                                </StackPanel>
-                                <Slider x:Name="SldBeatSafety" Minimum="0" Maximum="100" StepFrequency="5"
-                                        TickFrequency="10" SnapsTo="Ticks" HorizontalAlignment="Stretch"
-                                        ValueChanged="OnBeatSafetyChanged" />
-                            </StackPanel>
-
-                            <StackPanel x:Name="CascadeGroup" Spacing="10" Visibility="Collapsed" HorizontalAlignment="Stretch">
-                                <StackPanel Orientation="Horizontal" Spacing="12">
-                                    <TextBlock Text="逐块间隔" FontSize="14" VerticalAlignment="Center" Width="120" />
-                                    <TextBlock x:Name="TxtCascadeValue" Text="" FontSize="16" FontWeight="SemiBold"
-                                               VerticalAlignment="Center" Foreground="#E83E8C" Width="100" />
-                                </StackPanel>
-                                <Slider x:Name="SldCascade" Minimum="0" Maximum="800" StepFrequency="20"
-                                        TickFrequency="100" SnapsTo="Ticks" HorizontalAlignment="Stretch"
-                                        ValueChanged="OnCascadeChanged" />
-                            </StackPanel>
-
-                            <StackPanel Spacing="10" HorizontalAlignment="Stretch">
-                                <StackPanel Orientation="Horizontal" Spacing="12">
-                                    <TextBlock Text="打开菜单后等待" FontSize="14" VerticalAlignment="Center" Width="120" />
-                                    <TextBlock x:Name="TxtSettleValue" Text="" FontSize="16" FontWeight="SemiBold"
-                                               VerticalAlignment="Center" Foreground="#E83E8C" Width="100" />
-                                </StackPanel>
-                                <Slider x:Name="SldSettleMs" Minimum="0" Maximum="3000" StepFrequency="100"
-                                        TickFrequency="500" SnapsTo="Ticks" HorizontalAlignment="Stretch"
-                                        ValueChanged="OnSettleSliderChanged" />
-                            </StackPanel>
-
-                            <StackPanel Spacing="10" HorizontalAlignment="Stretch">
-                                <StackPanel Orientation="Horizontal" Spacing="12">
-                                    <TextBlock Text="启动清通知等待" FontSize="14" VerticalAlignment="Center" Width="120" />
-                                    <TextBlock x:Name="TxtClearValue" Text="" FontSize="16" FontWeight="SemiBold"
-                                               VerticalAlignment="Center" Foreground="#E83E8C" Width="100" />
-                                </StackPanel>
-                                <Slider x:Name="SldClearMs" Minimum="0" Maximum="2000" StepFrequency="50"
-                                        TickFrequency="250" SnapsTo="Ticks" HorizontalAlignment="Stretch"
-                                        ValueChanged="OnClearSliderChanged" />
-                            </StackPanel>
-
-                            <StackPanel x:Name="FlipGroup" Spacing="20" HorizontalAlignment="Stretch">
-                                <StackPanel Spacing="10">
-                                    <StackPanel Orientation="Horizontal" Spacing="12">
-                                        <TextBlock Text="换完后等待" FontSize="14" VerticalAlignment="Center" Width="120" />
-                                        <TextBlock x:Name="TxtFlipGuardValue" Text="" FontSize="16" FontWeight="SemiBold"
-                                                   VerticalAlignment="Center" Foreground="#E83E8C" Width="100" />
-                                    </StackPanel>
-                                    <Slider x:Name="SldFlipGuard" Minimum="0" Maximum="8000" StepFrequency="100"
-                                            TickFrequency="500" SnapsTo="Ticks" HorizontalAlignment="Stretch"
-                                            ValueChanged="OnFlipGuardChanged" />
-                                </StackPanel>
-                                <StackPanel Spacing="10">
-                                    <StackPanel Orientation="Horizontal" Spacing="12">
-                                        <TextBlock Text="flip 补帧轮数" FontSize="14" VerticalAlignment="Center" Width="120" />
-                                        <TextBlock x:Name="TxtFlipHealValue" Text="" FontSize="16" FontWeight="SemiBold"
-                                                   VerticalAlignment="Center" Foreground="#E83E8C" Width="100" />
-                                    </StackPanel>
-                                    <Slider x:Name="SldFlipHeal" Minimum="0" Maximum="6" StepFrequency="1"
-                                            TickFrequency="1" SnapsTo="Ticks" HorizontalAlignment="Stretch"
-                                            ValueChanged="OnFlipHealChanged" />
-                                </StackPanel>
-                                <StackPanel Spacing="10">
-                                    <StackPanel Orientation="Horizontal" Spacing="12">
-                                        <TextBlock Text="补帧间隔" FontSize="14" VerticalAlignment="Center" Width="120" />
-                                        <TextBlock x:Name="TxtHealGapValue" Text="" FontSize="16" FontWeight="SemiBold"
-                                                   VerticalAlignment="Center" Foreground="#E83E8C" Width="100" />
-                                    </StackPanel>
-                                    <Slider x:Name="SldHealGap" Minimum="200" Maximum="1500" StepFrequency="50"
-                                            TickFrequency="100" SnapsTo="Ticks" HorizontalAlignment="Stretch"
-                                            ValueChanged="OnHealGapChanged" />
-                                </StackPanel>
-                            </StackPanel>
-
-                            <StackPanel Spacing="10" HorizontalAlignment="Stretch">
-                                <Button x:Name="BtnSaveGlobal" Content="保存全局参数" Click="OnSaveGlobal"
-                                        Style="{StaticResource AccentButtonStyle}" Padding="24,14" FontSize="15"
-                                        FontWeight="SemiBold" HorizontalAlignment="Stretch" />
-                                <TextBlock x:Name="GlobalStatus" Text="" FontSize="13" Opacity="0.85"
-                                           TextWrapping="Wrap" />
-                            </StackPanel>
-                        </StackPanel>
-                    </Expander>
-                    -->
-                </Grid>
+                </StackPanel>
             </Border>
 
             <Border Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"

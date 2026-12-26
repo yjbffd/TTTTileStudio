@@ -68,7 +68,20 @@ namespace TTTTileStudio
             TxtAppTitle.Text = SettingsStore.DisplayAppName();
             _syncFour = SettingsStore.Load().SyncIconRatio;
             StyleSyncFourButton();
-            Loaded += delegate { RefreshMigrateBanner(); };
+            Loaded += delegate
+            {
+                RefreshMigrateBanner();
+                PackQueue.Status += OnPackStatus;
+
+                try
+                {
+                    if (StudioStore.Load().Tiles.Count > 0
+                        && TilePusher.IsPackageInstalled(StudioPack.PackageName))
+                        PackQueue.Queue();
+                }
+                catch { }
+            };
+            Unloaded += delegate { PackQueue.Status -= OnPackStatus; };
 
             if (Environment.GetEnvironmentVariable("TTT_START_CROP") == "1")
             {
@@ -194,19 +207,22 @@ namespace TTTTileStudio
                     if (f == null || !IsImageFile(f.Path)) continue;
                     SelectSize(size);
 
-                    double ar = AspectOf(size);
+
+                    bool all = _syncFour;
+                    double ar = all ? 1.0 : AspectOf(size);
                     if (ShouldSkipCrop(f.Path, ar))
                     {
-                        SetStatus("比例已经对了，直接用这张图 → " + SizeName(size) + "。");
-                        await ImportDirect(f.Path, ar, false);
+                        SetStatus("已导入 " + Path.GetFileName(f.Path));
+                        await ImportDirect(f.Path, ar, all);
                         return;
                     }
-                    SetStatus("已拾取 " + Path.GetFileName(f.Path) + " → " + SizeName(size) + "，调好取景后自动推送。");
-                    await ShowCrop(f.Path, "调整 " + SizeName(size) + "" + PixelText(size) + "",
-                                   TunePath(size), false, ar);
+                    SetStatus("已拾取 " + Path.GetFileName(f.Path) + (all ? "（四档）" : " → " + SizeName(size)));
+                    await ShowCrop(f.Path,
+                                   all ? "调整取景（大 / 中 / 小 / 宽 共用）" : "调整 " + SizeName(size) + "" + PixelText(size) + "",
+                                   all ? BasePath() : TunePath(size), all, ar);
                     return;
                 }
-                SetStatus("拖进来的文件里没有图片支持 png/jpg/bmp/gif/webp。");
+                SetStatus("没有可用的图片文件");
                 HighlightSelection();
             }
             catch (Exception ex)
@@ -227,7 +243,7 @@ namespace TTTTileStudio
             string cur = _images[size];
             if (string.IsNullOrEmpty(cur) || !File.Exists(cur))
             {
-                SetStatus(SizeName(size) + " 还没有图：把图片直接拖进这一格，或点选择图片。");
+                SetStatus(SizeName(size) + " 还没有图");
                 return;
             }
             await ShowCrop(cur, "微调 " + SizeName(size) + "" + PixelText(size) + "",
@@ -322,11 +338,11 @@ namespace TTTTileStudio
         private void RenameCurrent()
         {
             string name = TxtTileName.Text.Trim();
-            if (name.Length == 0) { SetStatus("名字不能是空的。"); return; }
+            if (name.Length == 0) { SetStatus("名字不能为空"); return; }
 
             var cfg = StudioStore.Load();
             var t = cfg.Find(App.SelectedTileId);
-            if (t == null) { SetStatus("先点添加建一块磁贴。"); return; }
+            if (t == null) { SetStatus("还没有磁贴"); return; }
             name = StudioStore.CleanName(name, App.SelectedTileId);
             t.Name = name;
             _lastName = name;
@@ -335,7 +351,7 @@ namespace TTTTileStudio
 
             FillTileCombo(StudioStore.Load());
 
-            SetStatus("名字已记下，后台正在更新容器包…");
+            SetStatus("正在更新容器包…");
             QueueInstall();
         }
 
@@ -362,132 +378,40 @@ namespace TTTTileStudio
             string ph = Placeholder.Make(id);
             var entry = new TileEntry { Id = id, Name = StudioStore.DefaultName(id) };
             foreach (string k in new[] { "large", "wide", "medium", "small" })
+            {
                 entry.SetImage(k, ph);
+                entry.SetStaticImage(k, ph);
+            }
 
             cfg.Tiles.Add(entry);
             cfg.ClearedByUser = false;
             StudioStore.Normalize(cfg);
             StudioStore.Save(cfg);
+            SlideEngine.MarkNewTileStatic(id);
             App.SelectedTileId = id;
             LoadCurrent();
 
             string nm = StudioStore.ShowName(entry);
-            SetStatus("" + nm + "已加进列表，容器包正在后台更新…");
+            SetStatus("已添加「" + nm + "」，正在更新容器包…");
             QueueInstall();
 
         }
 
-        private static readonly object _packLock = new object();
-        private static Task _packChain = Task.CompletedTask;
-        private static bool _packRunning = false;
-        private static bool _packPending = false;
 
-        private void QueueInstall()
+        private void QueueInstall() { PackQueue.Queue(); }
+
+        private void OnPackStatus(string msg)
         {
-            lock (_packLock)
-            {
-                if (_packRunning) { _packPending = true; return; }
-                _packRunning = true;
-                _packChain = _packChain.ContinueWith(_ => RunInstallOnce(), TaskScheduler.Default);
-            }
-        }
-
-        private static string ManifestSignature(StudioConfig cfg)
-        {
-            var sb = new System.Text.StringBuilder();
-            foreach (var t in cfg.Tiles)
-            {
-                if (t == null) continue;
-                sb.Append(t.Id).Append('|')
-                  .Append(StudioStore.ShowName(t)).Append('|')
-                  .Append(t.Command ?? "").Append('|')
-                  .Append(t.Elevate ? '1' : '0').Append('\n');
-            }
-            return sb.ToString();
-        }
-
-        private static string _lastPackSig = "";
-
-        private void RunInstallOnce()
-        {
-            int count = 0;
-            string msg;
-            bool ok;
-            bool skipped = false;
-            try
-            {
-                var cfg = StudioStore.Load();
-                count = cfg.Tiles.Count;
-
-                string sig = ManifestSignature(cfg);
-                if (sig == _lastPackSig && TilePusher.IsPackageInstalled(StudioPack.PackageName))
-                {
-                    ok = true;
-                    skipped = true;
-                    msg = "清单没有变化，跳过重打包" + count + " 块磁贴。";
-                }
-                else
-                {
-                    string err;
-                    ok = StudioPack.BuildAndInstall(cfg, out err);
-                    if (ok) _lastPackSig = sig;
-                    msg = ok ? "容器包已更新好" + count + " 块磁贴，去开始菜单固定它们。"
-                             : "装包失败：" + err;
-                }
-            }
-            catch (Exception ex) { ok = false; msg = "装包失败：" + ex.Message; }
-
-            if (ok && !skipped) RepushAllTiles();
-
-            string stamp = DateTime.Now.ToString("HH:mm:ss");
-            string msgLine = (ok ? "✔ " : "✘ ") + msg + "　" + stamp + "";
-            string statusText = (ok
-                ? (skipped ? msg : "容器包已更新完成" + count + " 块，开始菜单里的名字/启动目标已生效。")
-                : msg) + "　[" + stamp + "]";
-
             DispatcherQueue.TryEnqueue(() =>
             {
-                try
-                {
-                    SetStatus(msgLine);
-                    if (!ok) SetStatus(statusText);
-                }
-                catch { }
+                try { SetStatus(msg); } catch { }
             });
-
-            lock (_packLock)
-            {
-                _packRunning = false;
-                if (_packPending)
-                {
-                    _packPending = false;
-                    _packRunning = true;
-                    _packChain = _packChain.ContinueWith(__ => RunInstallOnce(), TaskScheduler.Default);
-                }
-            }
-        }
-
-        private static void RepushAllTiles()
-        {
-            try
-            {
-                var cfg = StudioStore.Load();
-                var sc = SlideEngine.Load();
-                foreach (var t in cfg.Tiles)
-                {
-                    if (t == null) continue;
-                    if (!SlideEngine.DynamicOn(sc, t.Id)) continue;
-                    string err;
-                    try { SlideEngine.RestoreSaved(t.Id, out err); } catch { }
-                }
-            }
-            catch { }
         }
 
         private void OnBuildClick(object sender, RoutedEventArgs e)
         {
             var cfg = StudioStore.Load();
-            if (cfg.Tiles.Count == 0) { SetStatus("先点添加建一块磁贴。"); return; }
+            if (cfg.Tiles.Count == 0) { SetStatus("还没有磁贴"); return; }
             SetStatus("正在后台生成并安装…");
             QueueInstall();
         }
@@ -516,16 +440,14 @@ namespace TTTTileStudio
 
                 if (!pkg)
                 {
-                    TxtMigrate.Text = "这台电脑上还没装容器包：点右边的生成并安装装一次会弹 UAC，"
-                                    + "然后把磁贴重新固定到开始菜单。";
+                    TxtMigrate.Text = "尚未安装容器包";
                     MigrateBox.Visibility = Visibility.Visible;
                     return;
                 }
 
                 if (bad > 0)
                 {
-                    TxtMigrate.Text = "有 " + bad + " 张图在旧电脑上、没跟文件夹一起带过来，"
-                                    + "现在显示不出来。点对应的磁贴重新选择图片再确认即可。";
+                    TxtMigrate.Text = "有 " + bad + " 张图片缺失";
                     MigrateBox.Visibility = Visibility.Visible;
                     return;
                 }
@@ -545,7 +467,7 @@ namespace TTTTileStudio
             }
             catch { }
             MigrateBox.Visibility = Visibility.Collapsed;
-            SetStatus("这条提示已关掉，设置页里可以重新打开。");
+            SetStatus("已关闭提示");
         }
 
         private void LoadCurrent()
@@ -560,8 +482,12 @@ namespace TTTTileStudio
         private void LoadTileData(StudioConfig cfg)
         {
 
-            _editingStatic = true;
-            _images = _staticImages;
+            ClearUndoImages();
+            var t = cfg.Find(App.SelectedTileId);
+
+            bool isDynamic = t == null || SlideEngine.DynamicOn(SlideEngine.Load(), t.Id);
+            _editingStatic = !isDynamic;
+            _images = _editingStatic ? _staticImages : _dynImages;
 
             foreach (string k in new[] { "large", "wide", "medium", "small" })
             {
@@ -571,7 +497,6 @@ namespace TTTTileStudio
                 if (im != null) im.Source = null;
             }
 
-            var t = cfg.Find(App.SelectedTileId);
             TxtTileName.Text = t != null ? (t.Name ?? "") : "";
             _lastName = t != null ? (t.Name ?? "") : "";
             if (t == null) { SyncGroupTabs(); HighlightSelection(); return; }
@@ -670,9 +595,7 @@ namespace TTTTileStudio
             HighlightSelection();
             int id = App.SelectedTileId;
             if (id > 0) SlideEngine.SetDynamic(id, !wantStatic);
-            SetStatus(wantStatic
-                ? "" + StudioStore.NameOf(id) + "已设为静态，开始菜单显示静态图这组。"
-                : "" + StudioStore.NameOf(id) + "已设为动态，开始菜单显示动态图这组。");
+            SetStatus(StudioStore.NameOf(id) + (wantStatic ? " 已设为静态" : " 已设为动态"));
         }
 
         private void ClearOne(string size)
@@ -797,9 +720,7 @@ namespace TTTTileStudio
                 SettingsStore.Save(st);
             }
 
-            SetStatus(_syncFour
-                ? "已开同步四档：之后调大小和底色，四档一起变。"
-                : "已关同步四档：之后只改当前选中的那一档。");
+            SetStatus(_syncFour ? "已开同步四档" : "已关同步四档");
         }
 
         private void StyleSyncFourButton()
@@ -878,6 +799,16 @@ namespace TTTTileStudio
                         _images[keys[i]] = got[i + 1];
                         SetImageControl(keys[i], got[i + 1]);
                     }
+
+                    if (!_editingStatic && !HasUserPickedStaticImage())
+                    {
+                        for (int i = 0; i < keys.Length; i++)
+                        {
+                            if (string.IsNullOrEmpty(got[i + 1])) continue;
+                            _staticImages[keys[i]] = got[i + 1];
+                            SetImageControl(keys[i], got[i + 1], true);
+                        }
+                    }
                     HighlightSelection();
                 }
             }
@@ -913,14 +844,12 @@ namespace TTTTileStudio
 
             if (!made && HasRealImage())
             {
-                SetStatus("这一档是自己选的图片，底色和大小只对程序图标生效。想调请先用程序图标。");
+                SetStatus("自定义图片不支持底色和大小调整");
                 return;
             }
 
             string slot = _syncFour ? "四档同步" : SizeName(_selected);
-            SetStatus("自动图标已更新" + slot + "：大小"
-                      + (_iconRatio <= 0 ? "默认" : Math.Round(_iconRatio * 100) + "%")
-                      + "，底色" + (BgMode == "auto" ? "跟随图标" : BgMode == "custom" ? _iconBg.ToUpperInvariant() : "默认") + "。");
+            SetStatus("自动图标已更新（" + slot + "）");
         }
 
         private void ApplyAll(string sq, string wd)
@@ -971,7 +900,7 @@ namespace TTTTileStudio
 
             if (!CanScaleIcon())
             {
-                SetStatus("这一档是自己选的图片或纯色块，不支持缩放。要调大小请先用程序图标生成自动图标。");
+                SetStatus("自定义图片或纯色块不支持缩放");
                 return;
             }
 
@@ -1274,12 +1203,17 @@ namespace TTTTileStudio
             string path = await NativePicker.PickImageAsync();
             if (string.IsNullOrEmpty(path)) return;
 
-            if (ShouldSkipCrop(path, 1.0))
+
+            bool all = _syncFour;
+            double ar = all ? 1.0 : AspectOf(_selected);
+            if (ShouldSkipCrop(path, ar))
             {
-                await ImportDirect(path, 1.0, true);
+                await ImportDirect(path, ar, all);
                 return;
             }
-            await ShowCrop(path, "调整取景（大 / 中 / 小 / 宽 共用）", BasePath(), true);
+            await ShowCrop(path,
+                           all ? "调整取景（大 / 中 / 小 / 宽 共用）" : "调整取景 " + SizeName(_selected) + " " + PixelText(_selected),
+                           all ? BasePath() : TunePath(_selected), all, ar);
         }
 
         private static bool ShouldSkipCrop(string srcPath, double aspect)
@@ -1321,9 +1255,8 @@ namespace TTTTileStudio
 
             bool pushed = PushTile(false);
             SetStatus(pushed
-                ? (applyAll ? "已换图并推到磁贴（四档共用这张）。"
-                            : "已换图并推到磁贴（只改了" + SizeName(_selected) + "）。")
-                : "图已经存下了，但还没推到开始菜单：先去「磁贴管理」→ 生成并安装。");
+                ? (applyAll ? "已换图并推送到磁贴（四档）" : "已换图并推送到磁贴（" + SizeName(_selected) + "）")
+                : "已换图，未推送到磁贴");
         }
 
         private async void OnTuneClick(object sender, RoutedEventArgs e)
@@ -1331,7 +1264,7 @@ namespace TTTTileStudio
             string cur = _images[_selected];
             if (string.IsNullOrEmpty(cur) || !File.Exists(cur))
             {
-                SetStatus("这一档还没有图，先点「选择图片」。");
+                SetStatus("这一档还没有图");
                 return;
             }
 
@@ -1371,13 +1304,13 @@ namespace TTTTileStudio
                     _images[k] = outPath;
                     SetImageControl(k, outPath);
                 }
-                SetStatus("总取景已定，四档共用这张方形图。");
+                SetStatus("已应用到四档");
             }
             else
             {
                 _images[_selected] = outPath;
                 SetImageControl(_selected, outPath);
-                SetStatus(SizeName(_selected) + " 已单独微调，其他三档不变。");
+                SetStatus("已单独微调 " + SizeName(_selected));
             }
             SaveTile();
             HighlightSelection();
@@ -1489,8 +1422,8 @@ namespace TTTTileStudio
 
             PushTile(false);
             if (solid)
-                SetStatus("图清掉了，磁贴换成纯色块：" + (_iconBg.Equals("auto", StringComparison.OrdinalIgnoreCase) ? "跟随图标主色" : string.IsNullOrEmpty(_iconBg) ? "透明（系统底色）" : _iconBg.ToUpperInvariant()));
-            else SetStatus("四档图都清掉了。");
+                SetStatus("已清图（纯色块：" + (_iconBg.Equals("auto", StringComparison.OrdinalIgnoreCase) ? "跟随图标主色" : string.IsNullOrEmpty(_iconBg) ? "透明" : _iconBg.ToUpperInvariant()) + "）");
+            else SetStatus("已清图");
         }
 
         private bool ApplySolidBackgrounds()
@@ -1512,6 +1445,7 @@ namespace TTTTileStudio
             return true;
         }
 
+
         private bool PushTile(bool verbose, bool skipStatic = false)
         {
 
@@ -1522,10 +1456,9 @@ namespace TTTTileStudio
                 var st = StudioStore.Load().Find(App.SelectedTileId);
                 string se0;
                 bool okStatic = StaticTiles.WriteForTile(App.SelectedTileId, st, out se0);
+                if (okStatic) QueueInstall();
                 if (verbose)
-                    SetStatus(okStatic
-                        ? "静态组已存进容器包：切到静态就显示这组图。"
-                        : "静态组没写进去：" + se0);
+                    SetStatus(okStatic ? "静态图已写入" : "静态组没写进去：" + se0);
                 return okStatic;
             }
 
@@ -1535,13 +1468,13 @@ namespace TTTTileStudio
             if (n == 0 && ApplySolidBackgrounds()) n = 4;
             if (n == 0)
             {
-                if (verbose) SetStatus("四档都还没选图，先选一张。");
+                if (verbose) SetStatus("还没有选图");
                 return false;
             }
 
             if (!TilePusher.IsPackageInstalled(StudioPack.PackageName))
             {
-                if (verbose) SetStatus("新容器包还没装：先去「磁贴管理」→ 新建磁贴 → 生成并安装。装好之后换图就不用再装了。");
+                if (verbose) SetStatus("容器包未安装");
                 return false;
             }
 
@@ -1565,9 +1498,10 @@ namespace TTTTileStudio
                 var cfg = StudioStore.Load();
                 var t = cfg.Find(App.SelectedTileId);
                 string se;
-                extra = StaticTiles.WriteForTile(App.SelectedTileId, t, out se)
-                    ? "；静态图也同步了（关掉动态磁贴也有图）"
-                    : "；静态图未更新：" + se;
+                bool wroteStatic = StaticTiles.WriteForTile(App.SelectedTileId, t, out se);
+                extra = wroteStatic ? "" : "（静态图未更新：" + se + "）";
+
+                if (wroteStatic) PackQueue.Queue();
 
 
                 try
@@ -1587,7 +1521,7 @@ namespace TTTTileStudio
             if (verbose)
             {
                 SetStatus(ok
-                    ? "已推送到「" + StudioStore.NameOf(App.SelectedTileId) + "」，四档都有图，去看开始菜单（几秒内变）" + extra
+                    ? "已推送到「" + StudioStore.NameOf(App.SelectedTileId) + "」" + extra
                     : "推送失败：" + err);
             }
             return ok;
@@ -1645,9 +1579,13 @@ namespace TTTTileStudio
 
                     if (IsImageFile(f.Path))
                     {
-                        SetStatus("拖进来的图：" + Path.GetFileName(f.Path) + "，打开取景调整…");
+                        bool all = _syncFour;
+                        double ar = all ? 1.0 : AspectOf(_selected);
+                        SetStatus("已拾取 " + Path.GetFileName(f.Path) + (all ? "（四档）" : ""));
 
-                        await ShowCrop(f.Path, "调整取景（大 / 中 / 小 / 宽 共用）", BasePath(), true);
+                        await ShowCrop(f.Path,
+                                       all ? "调整取景（大 / 中 / 小 / 宽 共用）" : "调整取景 " + SizeName(_selected) + " " + PixelText(_selected),
+                                       all ? BasePath() : TunePath(_selected), all, ar);
                         return;
                     }
 
@@ -1658,7 +1596,7 @@ namespace TTTTileStudio
                         return;
                     }
                 }
-                SetStatus("拖进来的文件类型不支持（图片 png/jpg/bmp/gif/webp，程序 exe/lnk/url）。");
+                SetStatus("不支持的文件类型");
             }
             catch (Exception ex)
             {
@@ -1713,13 +1651,14 @@ namespace TTTTileStudio
                 RenameFast();
             }
 
+            bool keepOwn = HasUserPickedImage();
             bool iconed = AutoFillIcon(target, false);
 
             SaveTile();
             QueueInstall();
 
-            string iconNote = iconed ? "，磁贴图已自动换成它的图标" : "";
-            SetStatus(doneHint + "：" + target + iconNote + "，后台正在更新容器包。");
+            string iconNote = iconed ? "，图标已更新" : "";
+            SetStatus(doneHint + "：" + target + iconNote);
 
             if (TilePusher.IsPackageInstalled(StudioPack.PackageName))
                 PushTile(false);
@@ -1750,6 +1689,9 @@ namespace TTTTileStudio
 
             if (!force && SameIconSource(iconSource, _iconSrc)) return false;
 
+
+            if (!force && HasUserPickedImage()) return false;
+
             string l, w, m, s;
 
             if (!AppIcon.GeneratePerSize(iconSource, TileDir(),
@@ -1766,6 +1708,19 @@ namespace TTTTileStudio
             SetImageControl("medium", m);
             SetImageControl("small", s);
             SetImageControl("wide", w);
+
+
+            if (!_editingStatic && (force || !HasUserPickedStaticImage()))
+            {
+                _staticImages["large"] = l;
+                _staticImages["medium"] = m;
+                _staticImages["small"] = s;
+                _staticImages["wide"] = w;
+                SetImageControl("large", l, true);
+                SetImageControl("medium", m, true);
+                SetImageControl("small", s, true);
+                SetImageControl("wide", w, true);
+            }
             HighlightSelection();
             return true;
         }
@@ -1779,6 +1734,8 @@ namespace TTTTileStudio
         }
 
         private readonly Dictionary<string, string> _undoImages = new Dictionary<string, string>();
+        private readonly Dictionary<string, string> _undoStaticImages = new Dictionary<string, string>();
+        private bool _undoAvailable;
 
         private bool IsUserPickedImage(string path)
         {
@@ -1801,16 +1758,33 @@ namespace TTTTileStudio
             return false;
         }
 
+        private bool HasUserPickedStaticImage()
+        {
+            foreach (var kv in _staticImages)
+                if (IsUserPickedImage(kv.Value)) return true;
+            return false;
+        }
+
         private void SnapshotImagesForUndo()
         {
             _undoImages.Clear();
+            _undoStaticImages.Clear();
             foreach (var kv in _images) _undoImages[kv.Key] = kv.Value ?? "";
+            foreach (var kv in _staticImages) _undoStaticImages[kv.Key] = kv.Value ?? "";
+            _undoAvailable = true;
+        }
+
+        private void ClearUndoImages()
+        {
+            _undoImages.Clear();
+            _undoStaticImages.Clear();
+            _undoAvailable = false;
+            if (BtnUndoIcon != null) BtnUndoIcon.Visibility = Visibility.Collapsed;
         }
 
         private bool CanUndoImages()
         {
-            foreach (var kv in _undoImages) if (!string.IsNullOrEmpty(kv.Value)) return true;
-            return false;
+            return _undoAvailable;
         }
 
         private void OnUndoAppIconClick(object sender, RoutedEventArgs e)
@@ -1827,13 +1801,20 @@ namespace TTTTileStudio
                 if (string.IsNullOrEmpty(p) || !File.Exists(p)) { var im = ImageOf(k); if (im != null) im.Source = null; }
                 else SetImageControl(k, p);
             }
+
+            foreach (string k in new[] { "large", "wide", "medium", "small" })
+            {
+                string p = _undoStaticImages.TryGetValue(k, out var v) ? v : "";
+                _staticImages[k] = p;
+                if (string.IsNullOrEmpty(p) || !File.Exists(p)) { var im = ImageOf(k, true); if (im != null) im.Source = null; }
+                else SetImageControl(k, p, true);
+            }
             _iconSrc = "";
-            _undoImages.Clear();
-            BtnUndoIcon.Visibility = Visibility.Collapsed;
+            ClearUndoImages();
             SaveTile();
             HighlightSelection();
             PushTile(false);
-            SetStatus("已撤回，恢复成用程序图标之前那张图。");
+            SetStatus("已撤回");
         }
 
         private void OnUseAppIconClick(object sender, RoutedEventArgs e)
@@ -1841,32 +1822,26 @@ namespace TTTTileStudio
             string src = IconSourceOf();
             if (string.IsNullOrEmpty(src))
             {
-                SetStatus("先填启动目标、或者把程序 / 快捷方式拖进来。");
+                SetStatus("还没有启动目标");
                 return;
             }
 
-            bool hadUserImage = HasUserPickedImage();
-            if (hadUserImage) SnapshotImagesForUndo();
+            bool hadUserImage = HasUserPickedImage() || (!_editingStatic && HasUserPickedStaticImage());
+            SnapshotImagesForUndo();
 
             if (!AutoFillIcon(src, true))
             {
-                _undoImages.Clear();
-                SetStatus("取不到「" + Path.GetFileName(src) + "」的图标（目标可能已经不存在）。");
+                ClearUndoImages();
+                SetStatus("取不到「" + Path.GetFileName(src) + "」的图标");
                 return;
             }
 
             SaveTile();
-            QueueInstall();
-            if (hadUserImage)
-            {
-                BtnUndoIcon.Visibility = Visibility.Visible;
-                SetStatus("已用「" + Path.GetFileName(src) + "」的图标重画了磁贴图。原来那张自己选的图还能点「撤销」拿回来。");
-            }
-            else
-            {
-                SetStatus("已用「" + Path.GetFileName(src) + "」的图标重画了磁贴图。");
-            }
             if (TilePusher.IsPackageInstalled(StudioPack.PackageName)) PushTile(false);
+            QueueInstall();
+            BtnUndoIcon.Visibility = Visibility.Visible;
+            SetStatus("已用「" + Path.GetFileName(src) + "」的图标重画了磁贴图");
+            if (!hadUserImage && !_editingStatic) HighlightSelection();
         }
 
         private void OnSteamClick(object sender, RoutedEventArgs e)
@@ -1896,9 +1871,7 @@ namespace TTTTileStudio
 
             SaveTile();
             QueueInstall();
-            SetStatus("已填 Steam 启动链接 steam://rungameid/" + dlg.ResultAppId
-                + (iconed ? "，磁贴图已用 Steam 库徽标" : "（Steam 库里没找到这张游戏的图，可手动选图）")
-                + "，后台正在更新容器包。");
+            SetStatus("已填 Steam 启动链接" + (iconed ? "，图标已更新" : ""));
             if (iconed && TilePusher.IsPackageInstalled(StudioPack.PackageName)) PushTile(false);
         }
 
@@ -1917,7 +1890,7 @@ namespace TTTTileStudio
         private async void OnApplyCommandClick(object sender, RoutedEventArgs e)
         {
             string cmd = TxtCommand.Text.Trim();
-            if (cmd.Length == 0) { SetStatus("先填一条命令或者选一个程序。"); return; }
+            if (cmd.Length == 0) { SetStatus("还没有启动命令"); return; }
 
             bool isDir = false, isFile = false;
             try { isDir = Directory.Exists(cmd); isFile = File.Exists(cmd); } catch { }
@@ -1930,13 +1903,16 @@ namespace TTTTileStudio
             bool nameIsDefault = string.IsNullOrWhiteSpace(TxtTileName.Text)
                               || (TxtTileName.Text.Trim() == _lastName && StudioStore.IsDefaultName(_lastName, App.SelectedTileId));
 
+            bool keepOwn = (isDir || isFile) && HasUserPickedImage();
             bool iconed = (isDir || isFile) ? AutoFillIcon(cmd, false) : false;
 
+            int targetId = App.SelectedTileId;
             if (isUrl && nameIsDefault)
             {
                 SetStatus("正在读 " + WebIcon.HostOf(cmd) + " 的站点名…");
                 string siteName = "";
                 try { siteName = await WebIcon.FetchNameAsync(cmd, true); } catch { }
+                if (App.SelectedTileId != targetId) return;
                 if (!string.IsNullOrEmpty(siteName))
                 {
                     guessed = siteName;
@@ -1955,10 +1931,8 @@ namespace TTTTileStudio
             SaveTile();
             QueueInstall();
 
-            string iconNote = iconed ? "，磁贴图已自动换成它的图标" : "";
-            SetStatus("已记下" + (isUrl ? "链接 " : (isDir ? "文件夹 " : "程序 "))
-                      + cmd + (string.IsNullOrEmpty(guessed) ? "" : "，名字填成「" + guessed + "」")
-                      + iconNote + "，后台正在更新容器包。");
+            string iconNote = iconed ? "，图标已更新" : "";
+            SetStatus("已记下 " + cmd + (string.IsNullOrEmpty(guessed) ? "" : "，名字「" + guessed + "」") + iconNote);
 
             if (iconed && TilePusher.IsPackageInstalled(StudioPack.PackageName))
                 PushTile(false);
@@ -2002,8 +1976,7 @@ namespace TTTTileStudio
                             string ext = System.IO.Path.GetExtension(f.Path).ToLowerInvariant();
                             if (Array.IndexOf(CmdDropExts, ext) < 0)
                             {
-                                SetStatus("不支持这种文件：" + f.Name
-                                          + "（只认 exe / lnk / url，或直接拖文件夹）。");
+                                SetStatus("不支持这种文件：" + f.Name);
                                 return;
                             }
                             await ApplyTargetAsync(f.Path, false, "已把 " + f.Name + " 设为启动目标");
@@ -2020,7 +1993,7 @@ namespace TTTTileStudio
                         TxtCommand.Text = text.Trim();
                         SaveTile();
                         QueueInstall();
-                        SetStatus("已把拖入文本填进启动命令，后台正在更新容器包。");
+                        SetStatus("已填入启动命令");
                     }
                 }
             }

@@ -256,22 +256,32 @@ namespace TTTTileStudio
             return changed;
         }
 
+        private static readonly object _ioLock = new object();
+
+
         public static StudioConfig Load()
         {
-            try
+            lock (_ioLock)
             {
-                if (!File.Exists(ConfigPath)) return new StudioConfig();
-                string json = File.ReadAllText(ConfigPath);
-                var c = JsonSerializer.Deserialize<StudioConfig>(json, Opt);
-                if (c == null) c = new StudioConfig();
-                if (Normalize(c)) Save(c);
-                if (EnsureUid(c)) Save(c);
-                if (Relocate(c)) Save(c);
-                if (FixGarbledNames(c)) Save(c);
-                return c;
-            }
-            catch
-            {
+                for (int i = 0; i < 3; i++)
+                {
+                    try
+                    {
+                        if (!File.Exists(ConfigPath)) return new StudioConfig();
+                        string json = File.ReadAllText(ConfigPath);
+                        var c = JsonSerializer.Deserialize<StudioConfig>(json, Opt);
+                        if (c == null) c = new StudioConfig();
+                        if (Normalize(c)) Save(c);
+                        if (EnsureUid(c)) Save(c);
+                        if (Relocate(c)) Save(c);
+                        if (FixGarbledNames(c)) Save(c);
+                        return c;
+                    }
+                    catch
+                    {
+                        System.Threading.Thread.Sleep(25);
+                    }
+                }
                 return new StudioConfig();
             }
         }
@@ -565,17 +575,24 @@ namespace TTTTileStudio
             return n;
         }
 
+
         public static void Save(StudioConfig cfg)
         {
-            try
+            lock (_ioLock)
             {
-                Normalize(cfg);
                 string tmp = ConfigPath + ".tmp";
-                File.WriteAllText(tmp, JsonSerializer.Serialize(cfg, Opt));
-
-                File.Move(tmp, ConfigPath, true);
+                try
+                {
+                    Normalize(cfg);
+                    File.WriteAllText(tmp, JsonSerializer.Serialize(cfg, Opt), new System.Text.UTF8Encoding(false));
+                    File.Move(tmp, ConfigPath, true);
+                }
+                catch { }
+                finally
+                {
+                    try { if (File.Exists(tmp)) File.Delete(tmp); } catch { }
+                }
             }
-            catch { }
         }
     }
 }

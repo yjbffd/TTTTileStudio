@@ -15,10 +15,11 @@
     <Nullable>disable</Nullable>
     <LangVersion>latest</LangVersion>
     <AssemblyName>TTTTileStudio</AssemblyName>
+    <Version>1.0.1</Version>
+    <AssemblyVersion>1.0.1.0</AssemblyVersion>
+    <FileVersion>1.0.1.0</FileVersion>
     <ApplicationIcon>..\assets\app.ico</ApplicationIcon>
-    <!-- 只保留中文卫星语言，去掉输出目录里 70+ 个语言文件夹 -->
     <SatelliteResourceLanguages>zh-Hans</SatelliteResourceLanguages>
-    <!-- 正式发布不产 pdb：包里用不到调试符号，还能省掉读 pdb 用的 DiaSymReader -->
     <DebugType Condition="'$(Configuration)'=='Release'">none</DebugType>
     <DebugSymbols Condition="'$(Configuration)'=='Release'">false</DebugSymbols>
   </PropertyGroup>
@@ -27,10 +28,9 @@
     <PackageReference Include="Microsoft.WindowsAppSDK" Version="1.6.*" />
     <PackageReference Include="Microsoft.Windows.SDK.BuildTools" Version="10.0.*" />
     <PackageReference Include="System.Drawing.Common" Version="8.0.*" />
+    <PackageReference Include="SkiaSharp" Version="4.159.0" />
   </ItemGroup>
 
-  <!-- Portable signing tools / cert / launcher are embedded so no SDK install
-       is required on the target machine. -->
   <ItemGroup>
     <EmbeddedResource Include="..\assets\Tile.exe" LogicalName="Studio.Res.Tile.exe" />
     <EmbeddedResource Include="..\assets\tray.ico" LogicalName="Studio.Res.tray.ico" />
@@ -51,8 +51,6 @@
     <EmbeddedResource Include="..\assets\sdk\Microsoft.Windows.Build.Appx.AppxSip.dll.manifest" LogicalName="Studio.Res.sdk.Microsoft.Windows.Build.Appx.AppxSip.dll.manifest" />
     <EmbeddedResource Include="..\assets\sdk\Microsoft.Windows.Build.Appx.OpcServices.dll.manifest" LogicalName="Studio.Res.sdk.Microsoft.Windows.Build.Appx.OpcServices.dll.manifest" />
   </ItemGroup>
-  <!-- 只保留中文卫星语言：SatelliteResourceLanguages 管 .NET 资源；
-       WinAppSDK 自包含部署的 .mui 语言目录走官方排除钩子 MicrosoftWindowsAppSDKFilesExcluded -->
   <Target Name="ExcludeNonChineseLangFiles" BeforeTargets="AddMicrosoftWindowsAppSDKPayloadFiles">
     <ItemGroup>
       <MicrosoftWindowsAppSDKFilesExcluded Include="$(MicrosoftWindowsAppSDKMsixContent)\**\*.mui"
@@ -60,11 +58,11 @@
     </ItemGroup>
   </Target>
 
-  <!-- 发布后清理：DiaSymReader 只用来读 pdb，正式包不产 pdb 就用不上（省 2.3M） -->
   <Target Name="RemoveDebugOnlyFiles" AfterTargets="Publish">
     <ItemGroup>
       <_DebugOnlyFiles Include="$(PublishDir)Microsoft.DiaSymReader.Native.amd64.dll" />
       <_DebugOnlyFiles Include="$(PublishDir)TTTTileStudio.pdb" />
+      <_DebugOnlyFiles Include="$(PublishDir)libSkiaSharp.pdb" />
     </ItemGroup>
     <Delete Files="@(_DebugOnlyFiles)" />
   </Target>

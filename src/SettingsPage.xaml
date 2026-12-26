@@ -10,16 +10,12 @@
         <StackPanel Padding="40,30,40,50" Spacing="22" HorizontalAlignment="Stretch">
 
             <TextBlock Text="设置" FontSize="30" FontWeight="SemiBold" />
-            <TextBlock Text="全部数据都在程序同目录的 data 文件夹里，拷走就能带走。"
-                       Opacity="0.62" FontSize="13" Margin="0,0,0,6" Visibility="Collapsed" />
 
             <Border Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
                     BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
                     BorderThickness="1" CornerRadius="8" Padding="20">
                 <StackPanel Spacing="10">
                     <TextBlock Text="程序名字和图标" FontSize="16" FontWeight="SemiBold" />
-                    <TextBlock Text="改完立即生效：窗口标题、托盘提示、托盘菜单用新名字；程序/任务栏图标和托盘图标分别换成你选的图。"
-                               Opacity="0.6" FontSize="12" TextWrapping="Wrap" Visibility="Collapsed" />
                     <StackPanel Orientation="Horizontal" Spacing="10">
                         <TextBlock Text="程序名字" Width="72" VerticalAlignment="Center" FontSize="13" />
                         <TextBox x:Name="TxtAppName" Width="260" PlaceholderText="TTTTile Studio" />
@@ -32,8 +28,6 @@
                         <TextBlock x:Name="TxtAppIcon" Text="" VerticalAlignment="Center"
                                    FontSize="12" Opacity="0.72" TextWrapping="Wrap" />
                     </StackPanel>
-                    <TextBlock Text="程序图标同时用于任务栏和窗口；选一张方形图，自动转成多尺寸 ico。"
-                               Opacity="0.55" FontSize="12" TextWrapping="Wrap" Visibility="Collapsed" />
                     <StackPanel Orientation="Horizontal" Spacing="10">
                         <TextBlock Text="托盘图标" Width="72" VerticalAlignment="Center" FontSize="13" />
                         <Button Content="选图片…" Click="OnPickTrayIcon" />
@@ -59,6 +53,7 @@
                             <ComboBoxItem Content="深色" Tag="dark" />
                         </ComboBox>
                     </StackPanel>
+                    <TextBlock x:Name="TxtStatus" Text="" FontSize="12" Opacity="0.8" TextWrapping="Wrap" />
                 </StackPanel>
             </Border>
 
@@ -67,7 +62,8 @@
                     BorderThickness="1" CornerRadius="8" Padding="20">
                 <StackPanel Spacing="10">
                     <TextBlock Text="运行方式" FontSize="16" FontWeight="SemiBold" />
-                    <CheckBox x:Name="ChkKeepAlive" Content="后台保活关窗口后继续轮播，开机自动运行"
+                    <Button x:Name="BtnBgToggle" Content="安装后台" Click="OnToggleBackgroundClick" />
+                    <CheckBox x:Name="ChkKeepAlive" Content="后台保活"
                               Click="OnKeepAliveChanged" />
                     <TextBlock x:Name="TxtEngineState" Text="" VerticalAlignment="Center"
                                FontSize="12" Opacity="0.72" TextWrapping="Wrap" />
@@ -77,40 +73,27 @@
             <Border Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
                     BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
                     BorderThickness="1" CornerRadius="8" Padding="20">
-                <StackPanel Spacing="8">
-                    <TextBlock Text="关于此 App" FontSize="16" FontWeight="SemiBold" />
-                    <TextBlock x:Name="TxtAbout" Text="" Opacity="0.72" FontSize="13" TextWrapping="Wrap" />
-                    <TextBlock x:Name="TxtStatus" Text="" FontSize="12" Opacity="0.8" TextWrapping="Wrap" />
-                </StackPanel>
-            </Border>
-
-            <Border Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
-                    BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
-                    BorderThickness="1" CornerRadius="8" Padding="20">
                 <StackPanel Spacing="10">
-                    <TextBlock Text="清理缓存" FontSize="16" FontWeight="SemiBold" />
-                    <TextBlock Text="删掉磁贴目录里没被任何磁贴引用的旧图换图、微调取景、重新生成图标都会留一份、打包临时目录、残留的 .tmp。配置、正在用的图、容器包都不动。"
-                               Opacity="0.6" FontSize="12" TextWrapping="Wrap" Visibility="Collapsed" />
+                    <TextBlock Text="清理缓存和卸载" FontSize="16" FontWeight="SemiBold" />
                     <StackPanel Orientation="Horizontal" Spacing="10">
                         <Button Content="清理缓存" Click="OnCleanCacheClick" />
-                        <TextBlock x:Name="TxtCache" Text="" VerticalAlignment="Center"
-                                   FontSize="12" Opacity="0.8" TextWrapping="Wrap" />
-                    </StackPanel>
-                </StackPanel>
-            </Border>
-
-            <Border Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
-                    BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
-                    BorderThickness="1" CornerRadius="8" Padding="20">
-                <StackPanel Spacing="10">
-                    <TextBlock Text="卸载整个程序" FontSize="16" FontWeight="SemiBold" />
-                    <TextBlock Text="连容器包、开始菜单里的磁贴、后台轮播任务、包缓存、临时图床、自签名证书一起清掉。磁贴配置和图片data 目录默认保留。"
-                               Opacity="0.6" FontSize="12" TextWrapping="Wrap" Visibility="Collapsed" />
-                    <StackPanel Orientation="Horizontal" Spacing="10">
                         <Button x:Name="BtnUninstall" Content="卸载…" Click="OnUninstallClick"
                                 BorderThickness="0" Background="#C42B1C" Foreground="White" />
                     </StackPanel>
+                    <TextBlock x:Name="TxtCache" Text="" FontSize="12" Opacity="0.8" TextWrapping="Wrap" />
                     <TextBlock x:Name="TxtUninstall" Text="" FontSize="12" Opacity="0.8" TextWrapping="Wrap" />
+                </StackPanel>
+            </Border>
+
+            <Border Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                    BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                    BorderThickness="1" CornerRadius="8" Padding="20">
+                <StackPanel Spacing="10">
+                    <TextBlock Text="关于" FontSize="16" FontWeight="SemiBold" />
+                    <TextBlock x:Name="TxtAbout" Text="" Opacity="0.72" FontSize="13" TextWrapping="Wrap" />
+                    <StackPanel Orientation="Horizontal" Spacing="10">
+                        <Button Content="打开数据目录" Click="OnOpenDataDirClick" />
+                    </StackPanel>
                 </StackPanel>
             </Border>
 

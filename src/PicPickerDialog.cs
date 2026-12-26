@@ -14,9 +14,8 @@ namespace TTTTileStudio
 {
     public sealed class PicPickerDialog : ContentDialog
     {
-        private static readonly string[] Sizes = { "large", "wide", "medium", "small" };
-        private static readonly string[] SizeNames = { "大磁贴", "宽磁贴", "中磁贴", "小磁贴" };
-        private static readonly string[] SizeDims = { "310×310", "310×150", "150×150", "71×71" };
+        private static readonly string[] Sizes = { "medium", "wide" };
+        private static readonly string[] SizeNames = { "大 / 中 / 小", "宽磁贴" };
 
         private readonly TilePicSet _set;
         private readonly int _tileId;
@@ -40,7 +39,6 @@ namespace TTTTileStudio
 
         private Popup _dragPopup;
         private Border _ghost;
-        private TextBlock _dragHint;
 
         public bool Dirty => _dirty;
         public bool Saved { get; private set; }
@@ -56,10 +54,12 @@ namespace TTTTileStudio
             catch { return Windows.UI.Color.FromArgb(a, 0, 120, 215); }
         }
 
-        public PicPickerDialog(int tileId, TilePicSet set, string tileName)
+        public PicPickerDialog(int tileId, TilePicSet set, string tileName, string initial = "medium")
         {
             _tileId = tileId;
             _set = set ?? new TilePicSet();
+            _set.Ensure();
+            _cur = string.Equals(initial, "wide", StringComparison.OrdinalIgnoreCase) ? "wide" : "medium";
 
             Title = "T" + tileId + (string.IsNullOrEmpty(tileName) ? "" : " · " + tileName) + " — 选图";
             PrimaryButtonText = "";
@@ -77,7 +77,7 @@ namespace TTTTileStudio
             var sizeTabs = new ComboBox
             {
                 HorizontalAlignment = HorizontalAlignment.Stretch,
-                SelectedIndex = 2
+                SelectedIndex = Array.IndexOf(Sizes, _cur)
             };
             foreach (var n in SizeNames) sizeTabs.Items.Add(new ComboBoxItem { Content = n });
             sizeTabs.SelectionChanged += delegate
@@ -151,7 +151,10 @@ namespace TTTTileStudio
             };
             saveBtn.Click += delegate
             {
-                OnSave(this, null);
+                if (!_set.Any) return;
+                CommitParams(_cur);
+                foreach (var s in Sizes) _set.ParamOf(s).Enabled = true;
+                TrimEmpty();
                 Saved = true;
                 Hide();
             };
@@ -175,90 +178,142 @@ namespace TTTTileStudio
                 Background = new SolidColorBrush(Windows.UI.Color.FromArgb(90, 0, 0, 0)),
                 Child = new Image { Stretch = Stretch.UniformToFill }
             };
-            _dragHint = new TextBlock
-            {
-                Text = "拖动排序 · 放到空白处弹回原位",
-                FontSize = 12,
-                Foreground = new SolidColorBrush(Accent()),
-                HorizontalAlignment = HorizontalAlignment.Center
-            };
             ghostStack.Children.Add(_ghost);
-            ghostStack.Children.Add(_dragHint);
 
             _dragPopup = new Popup { Child = ghostStack, PlacementTarget = this, IsOpen = false };
             root.Children.Add(_dragPopup);
 
+            root.AllowDrop = true;
+            root.DragOver += Area_DragOver;
+            root.Drop += Area_Drop;
+
             Content = root;
-            PrimaryButtonClick += OnSave;
 
             _loadingTabs = false;
             RefreshParams();
             RefreshSlots();
         }
 
-//        private Canvas BuildShapeCanvas()
-//        {
-//            var cv = new Canvas { Width = 300, Height = 122 };
+        private static bool IsImageFile(string path)
+        {
+            string ext = (Path.GetExtension(path) ?? "").ToLowerInvariant();
+            foreach (var x in NativePicker.ImageExts) if (ext == x) return true;
+            return false;
+        }
 
-//            AddShape(cv, "large", 0, 0, 104, 104, "大");
-//            AddShape(cv, "wide", 112, 0, 104, 52, "宽");
-//            AddShape(cv, "medium", 112, 58, 52, 52, "中");
-//            AddShape(cv, "small", 172, 84, 26, 26, "小");
+        private static void EnsureTrailingFrame(List<string> list)
+        {
+            if (list.Count == 0 || !string.IsNullOrWhiteSpace(list[list.Count - 1])) list.Add("");
+        }
 
-//            return cv;
-//        }
+        private void TrimEmpty()
+        {
+            foreach (var s in Sizes)
+            {
+                var list = _set.Of(s);
+                for (int i = list.Count - 1; i >= 0; i--)
+                    if (string.IsNullOrWhiteSpace(list[i])) list.RemoveAt(i);
+            }
+        }
 
-//        private void AddShape(Canvas cv, string size, double x, double y, double w, double h, string label)
-//        {
-//            var content = new Grid();
-//            content.Children.Add(new TextBlock
-//            {
-//                Text = label,
-//                FontSize = size == "small" ? 9 : 12,
-//                Opacity = 0.55,
-//                HorizontalAlignment = HorizontalAlignment.Center,
-//                VerticalAlignment = VerticalAlignment.Center
-//            });
+        private void FillFrom(int index, List<string> paths)
+        {
+            if (paths == null || paths.Count == 0) return;
+            var list = _set.Of(_cur);
+            int at = index;
+            foreach (var path in paths)
+            {
+                while (at < list.Count && !string.IsNullOrWhiteSpace(list[at])) at++;
+                if (at < list.Count) list[at] = path;
+                else list.Add(path);
+                at++;
+            }
+            EnsureTrailingFrame(list);
+            _dirty = true;
+            RefreshSlots();
+        }
 
-//            var box = new Border
-//            {
-//                Width = w, Height = h,
-//                CornerRadius = new CornerRadius(4),
-//                BorderThickness = new Thickness(1),
-//                Child = content,
-//                Tag = size
-//            };
-//            box.Tapped += delegate
-//            {
-//                if (_cur == size) return;
-//                CommitParams(_cur);
-//                _cur = size;
-//                RefreshShapes();
-//                RefreshParams();
-//                RefreshSlots();
-//            };
-//            Canvas.SetLeft(box, x);
-//            Canvas.SetTop(box, y);
-//            cv.Children.Add(box);
-//            _shapeBoxes[size] = box;
-//        }
+        private void Area_DragOver(object sender, DragEventArgs e)
+        {
+            e.AcceptedOperation = e.DataView.Contains(StandardDataFormats.StorageItems)
+                ? DataPackageOperation.Copy : DataPackageOperation.None;
+            e.Handled = true;
+        }
 
-//        private void RefreshShapes()
-//        {
-//            foreach (var kv in _shapeBoxes)
-//            {
-//                bool on = kv.Key == _cur;
-//                kv.Value.BorderBrush = new SolidColorBrush(on
-//                    ? Accent()
-//                    : Windows.UI.Color.FromArgb(60, 128, 128, 128));
-//                kv.Value.BorderThickness = new Thickness(on ? 2 : 1);
-//                kv.Value.Background = new SolidColorBrush(on
-//                    ? Accent(40)
-//                    : Windows.UI.Color.FromArgb(18, 128, 128, 128));
-//                if (kv.Value.Child is Grid g && g.Children.Count > 0 && g.Children[0] is TextBlock tb)
-//                    tb.Opacity = on ? 1.0 : 0.55;
-//            }
-//        }
+        private async void Area_Drop(object sender, DragEventArgs e)
+        {
+            e.Handled = true;
+            if (!e.DataView.Contains(StandardDataFormats.StorageItems)) return;
+            var items = await e.DataView.GetStorageItemsAsync();
+            var paths = new List<string>();
+            foreach (var it in items)
+                if (it is StorageFile f && IsImageFile(f.Path)) paths.Add(f.Path);
+            FillFrom(0, paths);
+        }
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
 
         private void RefreshParams()
         {
@@ -267,7 +322,7 @@ namespace TTTTileStudio
 
             _paramHost.Children.Add(new TextBlock
             {
-                Text = SizeNames[Array.IndexOf(Sizes, _cur)] + " 的参数　" + SizeDims[Array.IndexOf(Sizes, _cur)],
+                Text = SizeNames[Array.IndexOf(Sizes, _cur)] + " 的参数",
                 FontSize = 13, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold
             });
 
@@ -313,7 +368,11 @@ namespace TTTTileStudio
 
             int idx = Array.IndexOf(Sizes, _cur);
             var imgs = _set.Of(_cur);
-            _slotTitle.Text = SizeNames[idx] + " · " + imgs.Count + " 张";
+            EnsureTrailingFrame(imgs);
+            int filled = 0;
+            for (int i = 0; i < imgs.Count; i++)
+                if (!string.IsNullOrWhiteSpace(imgs[i])) filled++;
+            _slotTitle.Text = SizeNames[idx] + " · " + filled + " 张";
 
             _slotHost.Children.Clear();
 
@@ -334,7 +393,6 @@ namespace TTTTileStudio
         {
             double tw = 136, th = 136;
             if (_cur == "wide") { tw = 136; th = 78; }
-            else if (_cur == "small") { tw = 112; th = 112; }
 
             bool empty = string.IsNullOrWhiteSpace(path);
             var thumbHost = new Border
@@ -408,20 +466,10 @@ namespace TTTTileStudio
             if (index < 0 || index >= list.Count || !string.IsNullOrWhiteSpace(list[index])) return;
             var files = await NativePicker.PickImagesAsync();
             if (files == null || files.Count == 0) return;
-            var exts = NativePicker.ImageExts;
-            int at = index;
+            var paths = new List<string>();
             foreach (var f in files)
-            {
-                string ext = (Path.GetExtension(f) ?? "").ToLowerInvariant();
-                bool img = false;
-                foreach (var x in exts) if (ext == x) { img = true; break; }
-                if (!img) continue;
-                while (list.Count <= at) list.Add("");
-                list[at] = f;
-                at++;
-            }
-            _dirty = true;
-            RefreshSlots();
+                if (IsImageFile(f)) paths.Add(f);
+            FillFrom(index, paths);
         }
 
         private void RemoveSlot(int index)
@@ -436,34 +484,19 @@ namespace TTTTileStudio
         private void Slot_DragOver(object sender, DragEventArgs e)
         {
             e.AcceptedOperation = DataPackageOperation.Copy;
-            e.DragUIOverride.Caption = "放入这一格";
-            e.DragUIOverride.IsCaptionVisible = true;
+            e.Handled = true;
         }
 
         private async void Slot_Drop(object sender, DragEventArgs e)
         {
+            e.Handled = true;
             if (!e.DataView.Contains(StandardDataFormats.StorageItems)) return;
             var items = await e.DataView.GetStorageItemsAsync();
             int index = (int)((Border)sender).Tag;
-            var list = _set.Of(_cur);
-            var exts = NativePicker.ImageExts;
-            int at = index;
-            bool added = false;
+            var paths = new List<string>();
             foreach (var it in items)
-            {
-                if (it is not StorageFile f) continue;
-                string ext = (Path.GetExtension(f.Path) ?? "").ToLowerInvariant();
-                bool img = false;
-                foreach (var x in exts) if (ext == x) { img = true; break; }
-                if (!img) continue;
-                while (list.Count <= at) list.Add("");
-                list[at] = f.Path;
-                at++;
-                added = true;
-            }
-            if (!added) return;
-            _dirty = true;
-            RefreshSlots();
+                if (it is StorageFile f && IsImageFile(f.Path)) paths.Add(f.Path);
+            FillFrom(index, paths);
         }
 
         private bool Hit(Border b, Windows.Foundation.Point p)
@@ -529,9 +562,6 @@ namespace TTTTileStudio
             }
             if (target == _dragTarget) return;
             _dragTarget = target;
-            _dragHint.Text = target >= 0
-                ? "松手 → 放到第 " + (target + 1) + " 格"
-                : "放到空白处会弹回原位";
             for (int i = 0; i < _slotBorders.Count; i++)
             {
                 bool hi = i == _dragTarget;
@@ -614,16 +644,9 @@ namespace TTTTileStudio
             _slotHost.Children.Add(card);
         }
 
-        private void OnSave(ContentDialog sender, ContentDialogButtonClickEventArgs args)
-        {
-            CommitParams(_cur);
-            foreach (var s in Sizes) _set.ParamOf(s).Enabled = true;
-        }
-
         public string Summary()
         {
-            return "大 " + _set.Large.Count + " / 宽 " + _set.Wide.Count
-                 + " / 中 " + _set.Medium.Count + " / 小 " + _set.Small.Count;
+            return "大中小 " + TilePicSet.Filled(_set.Medium).Count + " / 宽 " + TilePicSet.Filled(_set.Wide).Count;
         }
     }
 }

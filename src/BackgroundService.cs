@@ -12,6 +12,7 @@ namespace TTTTileStudio
 
         public const string EngineExeName = "磁贴动画引擎.exe";
 
+
         public static string PrepareEngineExe()
         {
             try
@@ -46,6 +47,7 @@ namespace TTTTileStudio
         {
             get { return Path.Combine(StudioStore.DataDir, "daemon.json"); }
         }
+
 
         public static int RunDaemon()
         {
@@ -86,10 +88,21 @@ namespace TTTTileStudio
                         WriteState("stopped", "已停止");
                         return 0;
                     }
+                    if (owning && !SlideEngine.IsRunning)
+                    {
+                        owning = false;
+                        WriteState("idle", "幻灯片已停止，常驻待命");
+                    }
                     if (!owning && (++tick % 4) == 0)
                     {
                         var fresh = SlideEngine.Load();
-                        if (fresh.Enabled) cfg = fresh;
+                        if (!fresh.Enabled)
+                        {
+                            App.WriteLog("daemon: 幻灯片未开启，退出常驻");
+                            WriteState("stopped", "幻灯片未开启");
+                            return 0;
+                        }
+                        cfg = fresh;
                         SlideEngine.StartDaemon(cfg);
                         owning = SlideEngine.IsRunning;
                         App.WriteLog(owning
@@ -277,6 +290,7 @@ namespace TTTTileStudio
             return finalOk;
         }
 
+
         public static bool TaskExecuteIs(out string execute, string expected)
         {
             execute = "";
@@ -297,7 +311,20 @@ namespace TTTTileStudio
                     }
                 }
                 if (string.IsNullOrEmpty(execute)) return false;
-                return string.Equals(Path.GetFileName(execute), Path.GetFileName(expected),
+
+                string exePart = execute.Trim();
+                if (exePart.StartsWith("\""))
+                {
+                    int endQ = exePart.IndexOf('"', 1);
+                    if (endQ > 1) exePart = exePart.Substring(1, endQ - 1);
+                }
+                else
+                {
+                    int exeIdx = exePart.IndexOf(".exe", StringComparison.OrdinalIgnoreCase);
+                    if (exeIdx > 0) exePart = exePart.Substring(0, exeIdx + 4);
+                }
+
+                return string.Equals(Path.GetFileName(exePart), Path.GetFileName(expected),
                     StringComparison.OrdinalIgnoreCase);
             }
             catch { return false; }
@@ -426,14 +453,32 @@ namespace TTTTileStudio
             }
         }
 
+
+        public static void RunTask()
+        {
+            try
+            {
+                string o, e2;
+                RunHidden("schtasks.exe", "/Run /TN \"" + TaskName + "\"", out o, out e2);
+            }
+            catch { }
+        }
+
+
         public static bool DaemonRunning()
         {
             try
             {
                 string o, e2;
                 RunHidden("schtasks.exe", "/Query /TN \"" + TaskName + "\" /FO LIST", out o, out e2);
-                return o.IndexOf("Running", StringComparison.OrdinalIgnoreCase) >= 0
-                    || o.Contains("正在运行");
+                if (o.IndexOf("Running", StringComparison.OrdinalIgnoreCase) >= 0
+                    || o.Contains("正在运行")) return true;
+
+                string name = Path.GetFileNameWithoutExtension(EngineExeName);
+                var procs = Process.GetProcessesByName(name);
+                bool any = procs.Length > 0;
+                foreach (var p in procs) { try { p.Dispose(); } catch { } }
+                return any;
             }
             catch { return false; }
         }

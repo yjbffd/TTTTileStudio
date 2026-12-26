@@ -112,7 +112,7 @@ namespace TTTTileStudio
         {
             SaveNow();
             LoadFromTile();
-            TxtStatus.Text = "已重新读取" + StudioStore.NameOf(App.SelectedTileId) + "的图和编辑状态。";
+            TxtStatus.Text = "已重新载入";
         }
 
         private void OnTargetChanged(object sender, SelectionChangedEventArgs e)
@@ -231,11 +231,12 @@ namespace TTTTileStudio
             SaveNow();
         }
 
-        private void OnSlotTapped(object sender, TappedRoutedEventArgs e)
+        private void OnSizeChanged(object sender, SelectionChangedEventArgs e)
         {
-            var b = sender as FrameworkElement;
-            if (b == null) return;
-            Select(b.Tag as string);
+            if (_loading) return;
+            var it = CmbSize.SelectedItem as ComboBoxItem;
+            if (it == null) return;
+            Select(it.Tag as string);
         }
 
         private void Select(string key)
@@ -243,32 +244,21 @@ namespace TTTTileStudio
             if (string.IsNullOrEmpty(key)) return;
             _sel = key;
 
-            foreach (string k in Keys)
-            {
-                var ring = RingOf(k);
-                if (ring == null) continue;
-                bool on = k == key;
-                ring.BorderBrush = on ? AccentBrush() : new SolidColorBrush(Microsoft.UI.Colors.Transparent);
-                ring.BorderThickness = new Thickness(on ? 3 : 2);
-
-                var lbl = LabelOf(k);
-                if (lbl != null)
-                {
-                    lbl.Opacity = on ? 1.0 : 0.6;
-                    lbl.FontWeight = on ? Microsoft.UI.Text.FontWeights.SemiBold
-                                        : Microsoft.UI.Text.FontWeights.Normal;
-                }
-            }
-
-            TxtEditorTitle.Text = "正在改：" + NameOf(key) + " " + SizeText(key) + "只改这一档";
-
             bool guard = _loading;
             _loading = true;
+            for (int i = 0; i < CmbSize.Items.Count; i++)
+            {
+                var ci = CmbSize.Items[i] as ComboBoxItem;
+                if (ci != null && (ci.Tag as string) == key)
+                {
+                    if (CmbSize.SelectedIndex != i) CmbSize.SelectedIndex = i;
+                    break;
+                }
+            }
             SelectAlignCombo();
             _loading = guard;
 
             RebuildRows();
-            UpdateCellInfo();
             UpdatePreview();
         }
 
@@ -297,7 +287,6 @@ namespace TTTTileStudio
             }
             PreviewBox.Width = w;
             PreviewBox.Height = h;
-            TxtPreviewSize.Text = NameOf(_sel) + " " + SizeText(_sel);
 
             string p;
             bool has = _images.TryGetValue(_sel, out p) && !string.IsNullOrEmpty(p) && File.Exists(p);
@@ -317,7 +306,6 @@ namespace TTTTileStudio
             {
                 PreviewImage.Source = null;
             }
-            PreviewEmpty.Visibility = has ? Visibility.Collapsed : Visibility.Visible;
 
             PreviewTextPanel.Children.Clear();
             double scale = w / 310.0;
@@ -385,18 +373,7 @@ namespace TTTTileStudio
             RebuildXml();
             UpdatePreview();
             SaveNow();
-            TxtStatus.Text = _aligns[_sel] == "left"
-                ? NameOf(_sel) + " 的叠字改成靠左只改了这一档，点推送到磁贴生效。"
-                : NameOf(_sel) + " 的叠字改成居中只改了这一档，点推送到磁贴生效。";
-        }
-
-        private void UpdateCellInfo()
-        {
-            string p;
-            if (_images.TryGetValue(_sel, out p) && !string.IsNullOrEmpty(p) && File.Exists(p))
-                TxtCellInfo.Text = Path.GetFileName(p);
-            else
-                TxtCellInfo.Text = "这一档还没图：点选图，或把图片直接拖到上面那块磁贴上";
+            TxtStatus.Text = NameOf(_sel) + (_aligns[_sel] == "left" ? " 文字已靠左" : " 文字已居中");
         }
 
         private static string StyleLabel(string style)
@@ -422,7 +399,6 @@ namespace TTTTileStudio
                 TextPanel.Children.Add(BuildRow(line));
 
             _syncingRows = false;
-            TxtNoText.Visibility = list.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
         }
 
         private Grid BuildRow(TextLine line)
@@ -457,7 +433,6 @@ namespace TTTTileStudio
                 Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent),
                 BorderThickness = new Thickness(0)
             };
-            ToolTipService.SetToolTip(up, "上移");
             up.Click += delegate { MoveLine(line, -1); };
             arrows.Children.Add(up);
             var down = new Button
@@ -467,7 +442,6 @@ namespace TTTTileStudio
                 Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent),
                 BorderThickness = new Thickness(0)
             };
-            ToolTipService.SetToolTip(down, "下移");
             down.Click += delegate { MoveLine(line, 1); };
             arrows.Children.Add(down);
             Grid.SetColumn(arrows, 1);
@@ -476,7 +450,6 @@ namespace TTTTileStudio
             var box = new TextBox
             {
                 Text = line.Text ?? "",
-                PlaceholderText = "这一行的文字",
                 VerticalAlignment = VerticalAlignment.Center
             };
             box.TextChanged += delegate
@@ -498,7 +471,6 @@ namespace TTTTileStudio
                 Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent),
                 BorderThickness = new Thickness(0)
             };
-            ToolTipService.SetToolTip(del, "删掉这一行");
             del.Click += delegate { RemoveLine(line); };
             Grid.SetColumn(del, 3);
             row.Children.Add(del);
@@ -548,14 +520,14 @@ namespace TTTTileStudio
         {
             if (_lines[_sel].Count == 0)
             {
-                TxtStatus.Text = "这一档本来就没有叠加文字。";
+                TxtStatus.Text = "这一档没有叠加文字";
                 return;
             }
             _lines[_sel].Clear();
             RebuildRows();
             UpdatePreview();
             RebuildXml();
-            TxtStatus.Text = "已清空 " + NameOf(_sel) + " 的叠加文字，图还在。";
+            TxtStatus.Text = "已清空 " + NameOf(_sel) + " 的叠加文字";
         }
 
         private void OnSyncTextsClick(object sender, RoutedEventArgs e)
@@ -574,8 +546,7 @@ namespace TTTTileStudio
             UpdatePreview();
             RebuildXml();
             SaveNow();
-            TxtStatus.Text = "已把 " + NameOf(_sel) + " 的 " + src.Count + " 行文字和位置"
-                           + (align == "left" ? "靠左" : "居中") + "同步到另外三档。";
+            TxtStatus.Text = "已同步 " + src.Count + " 行文字到另外三档";
         }
 
         private async void OnPickClick(object sender, RoutedEventArgs e)
@@ -583,7 +554,6 @@ namespace TTTTileStudio
             string path = await NativePicker.PickImageAsync();
             if (string.IsNullOrEmpty(path)) return;
             SetImage(_sel, path);
-            UpdateCellInfo();
             UpdatePreview();
             RebuildXml();
             SaveNow();
@@ -596,15 +566,14 @@ namespace TTTTileStudio
             string p;
             if (!_images.TryGetValue(_sel, out p) || string.IsNullOrEmpty(p))
             {
-                TxtStatus.Text = NameOf(_sel) + " 这一档本来就没有图。";
+                TxtStatus.Text = NameOf(_sel) + " 这一档没有图";
                 return;
             }
             SetImage(_sel, "");
-            UpdateCellInfo();
             UpdatePreview();
             RebuildXml();
             SaveNow();
-            TxtStatus.Text = "已移除 " + NameOf(_sel) + " 的图文字没动；原图文件还在磁盘上，想恢复就重新选回来。";
+            TxtStatus.Text = "已移除 " + NameOf(_sel) + " 的图";
         }
 
         private static readonly string[] _imgExts = { ".png", ".jpg", ".jpeg", ".bmp", ".gif", ".webp", ".tif", ".tiff" };
@@ -621,41 +590,28 @@ namespace TTTTileStudio
             e.AcceptedOperation = ok ? Windows.ApplicationModel.DataTransfer.DataPackageOperation.Copy
                                      : Windows.ApplicationModel.DataTransfer.DataPackageOperation.None;
 
-            var slot = sender as Border;
-            if (slot != null && ok)
+            if (ok)
             {
-
-                slot.Opacity = 0.75;
-                var ring = RingOf(slot.Tag as string);
-                if (ring != null)
-                {
-                    ring.BorderBrush = new SolidColorBrush(Microsoft.UI.Colors.DodgerBlue);
-                    ring.BorderThickness = new Thickness(3);
-                }
+                PreviewBox.Opacity = 0.75;
+                PreviewRing.BorderBrush = new SolidColorBrush(Microsoft.UI.Colors.DodgerBlue);
+                PreviewRing.BorderThickness = new Thickness(3);
             }
             e.Handled = true;
         }
 
         private void OnSlotDragLeave(object sender, Microsoft.UI.Xaml.DragEventArgs e)
         {
-            var slot = sender as Border;
-            if (slot == null) return;
-            slot.Opacity = 1.0;
-            var ring = RingOf(slot.Tag as string);
-            if (ring != null)
-            {
-                bool on = (slot.Tag as string) == _sel;
-                ring.BorderBrush = on ? AccentBrush() : new SolidColorBrush(Microsoft.UI.Colors.Transparent);
-                ring.BorderThickness = new Thickness(on ? 3 : 2);
-            }
+            PreviewBox.Opacity = 1.0;
+            PreviewRing.BorderBrush = new SolidColorBrush(Microsoft.UI.Colors.Transparent);
+            PreviewRing.BorderThickness = new Thickness(3);
         }
 
         private async void OnSlotDrop(object sender, Microsoft.UI.Xaml.DragEventArgs e)
         {
-            var slot = sender as Border;
-            if (slot == null) return;
-            slot.Opacity = 1.0;
-            string key = slot.Tag as string;
+            string key = _sel;
+            PreviewBox.Opacity = 1.0;
+            PreviewRing.BorderBrush = new SolidColorBrush(Microsoft.UI.Colors.Transparent);
+            PreviewRing.BorderThickness = new Thickness(3);
 
             try
             {
@@ -669,15 +625,14 @@ namespace TTTTileStudio
 
                     Select(key);
                     SetImage(key, f.Path);
-                    UpdateCellInfo();
                     UpdatePreview();
                     RebuildXml();
                     SaveNow();
-                    TxtStatus.Text = "已拾取 " + NameOf(key) + "：" + Path.GetFileName(f.Path) + "，正在调取景…";
+                    TxtStatus.Text = "已拾取 " + NameOf(key) + "：" + Path.GetFileName(f.Path);
                     await TuneAsync(key);
                     return;
                 }
-                TxtStatus.Text = "拖进来的文件里没有图片支持 png/jpg/bmp/gif/webp。";
+                TxtStatus.Text = "没有可用的图片文件";
             }
             catch (Exception ex)
             {
@@ -716,30 +671,6 @@ namespace TTTTileStudio
             return new SolidColorBrush(Windows.UI.Color.FromArgb(0xFF, 0x4C, 0xC2, 0xFF));
         }
 
-        private Border RingOf(string key)
-        {
-            switch (key)
-            {
-                case "large": return RingLarge;
-                case "wide": return RingWide;
-                case "medium": return RingMedium;
-                case "small": return RingSmall;
-            }
-            return null;
-        }
-
-        private TextBlock LabelOf(string key)
-        {
-            switch (key)
-            {
-                case "large": return LblLarge;
-                case "wide": return LblWide;
-                case "medium": return LblMedium;
-                case "small": return LblSmall;
-            }
-            return null;
-        }
-
         private static double AspectOf(string key)
         {
             return key == "wide" ? 310.0 / 150.0 : 1.0;
@@ -765,7 +696,7 @@ namespace TTTTileStudio
             string cur;
             if (!_images.TryGetValue(key, out cur) || string.IsNullOrEmpty(cur) || !File.Exists(cur))
             {
-                TxtStatus.Text = NameOf(key) + " 这一档还没有图：点选图，或把图片拖到上面那块磁贴上。";
+                TxtStatus.Text = NameOf(key) + " 这一档还没有图";
                 return;
             }
 
@@ -776,50 +707,21 @@ namespace TTTTileStudio
             if (r != ContentDialogResult.Primary || !File.Exists(d.ResultPath)) return;
 
             SetImage(key, d.ResultPath);
-            UpdateCellInfo();
             UpdatePreview();
             RebuildXml();
             SaveNow();
-            TxtStatus.Text = NameOf(key) + " 已重新取景，点推送到磁贴就生效。";
+            TxtStatus.Text = NameOf(key) + " 已重新取景";
         }
 
         private void SetImage(string key, string path)
         {
             _images[key] = path ?? "";
-            var img = ImageOf(key);
-            if (img == null) return;
-            if (string.IsNullOrEmpty(_images[key]) || !File.Exists(_images[key]))
-            {
-                img.Source = null;
-                return;
-            }
-            try
-            {
-                img.Source = new BitmapImage
-                {
-                    UriSource = new Uri(_images[key]),
-                    CreateOptions = BitmapCreateOptions.IgnoreImageCache
-                };
-            }
-            catch { img.Source = null; }
-        }
-
-        private Microsoft.UI.Xaml.Controls.Image ImageOf(string key)
-        {
-            switch (key)
-            {
-                case "large": return PrevLarge;
-                case "wide": return PrevWide;
-                case "medium": return PrevMedium;
-                case "small": return PrevSmall;
-            }
-            return null;
         }
 
         private void OnRebuildXmlClick(object sender, RoutedEventArgs e)
         {
             RebuildXml();
-            TxtStatus.Text = "XML 已按当前表单重建。";
+            TxtStatus.Text = "XML 已重建";
         }
 
         private void OnCopyXmlClick(object sender, RoutedEventArgs e)
@@ -850,7 +752,7 @@ namespace TTTTileStudio
                 _xmlUserEdited = true;
                 UpdateXmlState();
                 SaveSoon();
-                TxtStatus.Text = "已粘贴进 XML 框，点推送到磁贴才会生效。";
+                TxtStatus.Text = "已粘贴进 XML";
             }
             catch (Exception ex) { TxtStatus.Text = "粘贴失败：" + ex.Message; }
         }
@@ -885,9 +787,7 @@ namespace TTTTileStudio
         private void UpdateXmlState()
         {
             if (TxtXmlState == null) return;
-            TxtXmlState.Text = _xmlUserEdited
-                ? "手改状态：会跟着这块磁贴记住，只有动表单才会覆盖"
-                : "由表单生成：动表单/图会自动重建";
+            TxtXmlState.Text = _xmlUserEdited ? "手动编辑" : "由表单生成";
         }
 
         private IList<TileTextLine> LinesOf(string key)
@@ -902,7 +802,7 @@ namespace TTTTileStudio
         {
             if (!TilePusher.IsPackageInstalled(StudioPack.PackageName))
             {
-                TxtStatus.Text = "容器包还没装：回主页点一次生成并安装。";
+                TxtStatus.Text = "容器包未安装";
                 return;
             }
             string err;
@@ -919,9 +819,9 @@ namespace TTTTileStudio
                 tile.Medium = _images["medium"];
                 tile.Small = _images["small"];
                 string se;
-                extra = StaticTiles.WriteForTile(App.SelectedTileId, tile, out se)
-                    ? "；静态图也同步了关掉动态磁贴也有图"
-                    : "；静态图未更新：" + se;
+                bool wroteStatic = StaticTiles.WriteForTile(App.SelectedTileId, tile, out se);
+                extra = wroteStatic ? "" : "（静态图未更新：" + se + "）";
+                if (wroteStatic) PackQueue.Queue();
 
                 _content = Collect();
                 TileContentStore.MarkPushed(App.SelectedTileId, _content);
@@ -929,8 +829,7 @@ namespace TTTTileStudio
             }
 
             TxtStatus.Text = ok
-                ? "已推给" + StudioStore.NameOf(App.SelectedTileId) + "。四档各显示各的图和文字" + extra
-                  + "；磁贴管理的动态开关也已同步为动态推送内容只有动态磁贴才显示"
+                ? "已推送到 " + StudioStore.NameOf(App.SelectedTileId) + extra
                 : "推送失败：" + err;
             try
             {
@@ -987,7 +886,7 @@ namespace TTTTileStudio
             string note;
             if (made)
             {
-                note = "四档图已按" + Path.GetFileName(src) + "重画";
+                note = "，图片已重新生成";
             }
             else
             {
@@ -995,21 +894,20 @@ namespace TTTTileStudio
                 if (!string.IsNullOrEmpty(fallback))
                 {
                     foreach (string k in Keys) SetImage(k, fallback);
-                    note = "按目录里剩下的" + Path.GetFileName(fallback) + "恢复";
+                    note = "，图片已恢复为 " + Path.GetFileName(fallback);
                 }
                 else
                 {
                     foreach (string k in Keys) SetImage(k, "");
-                    note = "找不到能用的图，图已清空，重新选图即可";
+                    note = "，没有可用的图";
                 }
             }
 
-            UpdateCellInfo();
             UpdatePreview();
             RebuildXml();
             SaveNow();
 
-            string msg = "已重置这块磁贴：文字和手改的 XML 都清掉了" + note + "。";
+            string msg = "已重置" + note;
             if (TilePusher.IsPackageInstalled(StudioPack.PackageName))
             {
                 OnPushClick(this, null);
@@ -1029,7 +927,7 @@ namespace TTTTileStudio
                 TxtTargetTip.Text = "当前：" + StudioStore.NameOf(App.SelectedTileId);
             }
             TxtStatus.Text = ok
-                ? "已清掉" + StudioStore.NameOf(App.SelectedTileId) + "的推送内容，磁贴回到包里的静态图磁贴管理里的开关也已变成静态。"
+                ? "已清除 " + StudioStore.NameOf(App.SelectedTileId) + " 的推送内容"
                 : "清除失败：" + err;
         }
     }

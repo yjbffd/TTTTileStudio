@@ -30,10 +30,35 @@ namespace TTTTileStudio
         private const int SW_MAXIMIZE = 3;
         private const uint WM_SETICON = 0x0080;
 
+        [StructLayout(LayoutKind.Sequential)]
+        private struct POINT { public int X, Y; }
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct RECT { public int Left, Top, Right, Bottom; }
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct WINDOWPLACEMENT
+        {
+            public int length;
+            public int flags;
+            public int showCmd;
+            public POINT ptMinPosition;
+            public POINT ptMaxPosition;
+            public RECT rcNormalPosition;
+        }
+
+        [DllImport("user32.dll")]
+        private static extern bool GetWindowPlacement(IntPtr hWnd, ref WINDOWPLACEMENT lpwndpl);
+
+        [DllImport("user32.dll")]
+        private static extern bool SetWindowPlacement(IntPtr hWnd, ref WINDOWPLACEMENT lpwndpl);
+
         private string _startPage = "";
         private AppWindow _appWindow;
         private bool _reallyClose;
         private bool _askCloseOpen;
+        private WINDOWPLACEMENT _preFullscreenPlacement;
+        private bool _hasPreFullscreenPlacement;
 
         public MainWindow()
         {
@@ -186,6 +211,59 @@ namespace TTTTileStudio
             catch { }
         }
 
+        private static void ApplyPlacement(IntPtr hwnd, WINDOWPLACEMENT pl)
+        {
+            try
+            {
+                pl.length = Marshal.SizeOf<WINDOWPLACEMENT>();
+                SetWindowPlacement(hwnd, ref pl);
+            }
+            catch { }
+        }
+
+
+        public void SetCutterFullscreen(bool on)
+        {
+            try { Nav.IsPaneVisible = !on; } catch { }
+            try
+            {
+                var hwnd = WinRT.Interop.WindowNative.GetWindowHandle(this);
+                var aw = _appWindow;
+                if (aw == null)
+                {
+                    var id = Microsoft.UI.Win32Interop.GetWindowIdFromWindow(hwnd);
+                    aw = AppWindow.GetFromWindowId(id);
+                    _appWindow = aw;
+                }
+                if (aw == null) return;
+                if (on)
+                {
+                    if (!_hasPreFullscreenPlacement)
+                    {
+                        var pl = new WINDOWPLACEMENT { length = Marshal.SizeOf<WINDOWPLACEMENT>() };
+                        if (GetWindowPlacement(hwnd, ref pl))
+                        {
+                            _preFullscreenPlacement = pl;
+                            _hasPreFullscreenPlacement = true;
+                        }
+                    }
+                    aw.SetPresenter(AppWindowPresenterKind.FullScreen);
+                }
+                else
+                {
+                    aw.SetPresenter(AppWindowPresenterKind.Overlapped);
+                    if (_hasPreFullscreenPlacement)
+                    {
+                        var pl = _preFullscreenPlacement;
+                        _hasPreFullscreenPlacement = false;
+                        ApplyPlacement(hwnd, pl);
+                        DispatcherQueue.TryEnqueue(delegate { ApplyPlacement(hwnd, pl); });
+                    }
+                }
+            }
+            catch { }
+        }
+
         private void SetAllDynamicFromTray(bool on)
         {
             try
@@ -193,8 +271,7 @@ namespace TTTTileStudio
                 SlideEngine.SetDynamicAll(on);
                 UpdateTrayTip();
                 TrayIcon.Balloon(on ? "已切到全部动态" : "已切到全部静态",
-                    on ? "所有磁贴恢复动态，参与轮播换图。"
-                       : "所有磁贴推送已清掉，固定显示静态图。");
+                    on ? "所有磁贴恢复动态" : "所有磁贴固定静态图");
             }
             catch { }
         }
@@ -345,11 +422,6 @@ namespace TTTTileStudio
                 {
 
                     BackgroundService.ClearStop();
-                    System.Threading.Tasks.Task.Run(() =>
-                    {
-                        string d;
-                        BackgroundService.EnsureAutoStart(out d);
-                    });
                     try
                     {
                         var psi = new System.Diagnostics.ProcessStartInfo

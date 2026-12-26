@@ -444,15 +444,7 @@ namespace TTTTileStudio
 
                 Uninstaller.EnsureArpEntry();
 
-                if (settings.KeepRunning || settings.EngineKeepAlive)
-                {
-                    System.Threading.Tasks.Task.Run(() =>
-                    {
-                        string d;
-                        bool ok = BackgroundService.EnsureAutoStart(out d);
-                        WriteLog("daemon auto: " + (ok ? "ok " : "fail ") + d);
-                    });
-                }
+
 
                 var w = new MainWindow();
                 Log("MainWindow created");
@@ -879,6 +871,7 @@ namespace TTTTileStudio
                     try
                     {
                         string aumid = TilePusher.Aumid(StudioPack.PackageName, id);
+                        TilePusher.ResetQueueState(aumid);
                         var updater = Windows.UI.Notifications.TileUpdateManager.CreateTileUpdaterForApplication(aumid);
                         updater.Clear();
                         updater.EnableNotificationQueue(true);

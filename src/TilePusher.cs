@@ -33,6 +33,7 @@ namespace TTTTileStudio
             return packageName + "_" + CertHash + "!Tile" + tileId;
         }
 
+
         public static bool Push(string aumid, string large, string wide, string medium, string small,
                                 string text, out string error, bool showName = false)
         {
@@ -81,7 +82,7 @@ namespace TTTTileStudio
                 var doc = new XmlDocument();
                 doc.LoadXml(xml);
                 var updater = TileUpdateManager.CreateTileUpdaterForApplication(aumid);
-                DisableQueueAll(updater);
+                EnsureQueueOff(aumid, updater);
                 updater.Update(new TileNotification(doc) { Tag = tag });
                 return true;
             }
@@ -103,7 +104,7 @@ namespace TTTTileStudio
                 var doc = new XmlDocument();
                 doc.LoadXml(xml);
                 var updater = TileUpdateManager.CreateTileUpdaterForApplication(aumid);
-                DisableQueueAll(updater);
+                EnsureQueueOff(aumid, updater);
                 updater.Update(new TileNotification(doc) { Tag = sharedTag });
                 return null;
             }
@@ -124,7 +125,7 @@ namespace TTTTileStudio
                 var doc = new XmlDocument();
                 doc.LoadXml(xml);
                 var updater = TileUpdateManager.CreateTileUpdaterForApplication(aumid);
-                DisableQueueAll(updater);
+                EnsureQueueOff(aumid, updater);
                 updater.Update(new TileNotification(doc) { Tag = FixedTagOf(aumid) });
                 return true;
             }
@@ -137,10 +138,35 @@ namespace TTTTileStudio
 
         public static void DisableQueueAll(TileUpdater updater)
         {
-            try { updater.EnableNotificationQueue(false); } catch { }
+            DisableQueueAllCore(updater);
+        }
+
+        private static bool DisableQueueAllCore(TileUpdater updater)
+        {
+            bool ok = true;
+            try { updater.EnableNotificationQueue(false); } catch { ok = false; }
             try { updater.EnableNotificationQueueForSquare150x150(false); } catch { }
             try { updater.EnableNotificationQueueForWide310x150(false); } catch { }
             try { updater.EnableNotificationQueueForSquare310x310(false); } catch { }
+            return ok;
+        }
+
+        private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, byte> _queueOff
+            = new System.Collections.Concurrent.ConcurrentDictionary<string, byte>(StringComparer.OrdinalIgnoreCase);
+
+        public static void ResetQueueState(string aumid)
+        {
+            if (string.IsNullOrEmpty(aumid)) return;
+            byte v;
+            _queueOff.TryRemove(aumid, out v);
+        }
+
+        private static void EnsureQueueOff(string aumid, TileUpdater updater)
+        {
+            if (!DisableQueueOnPush) return;
+            if (string.IsNullOrEmpty(aumid) || _queueOff.ContainsKey(aumid)) return;
+            if (!DisableQueueAllCore(updater)) return;
+            _queueOff[aumid] = 0;
         }
 
         public static void PeekLog(string s) { }
@@ -169,6 +195,7 @@ namespace TTTTileStudio
             PeekLog("QUEUE START aumid=" + aumid + " count=" + (images == null ? 0 : images.Count));
             try
             {
+                ResetQueueState(aumid);
                 var updater = TileUpdateManager.CreateTileUpdaterForApplication(aumid);
                 updater.Clear();
 
@@ -434,7 +461,7 @@ namespace TTTTileStudio
 
                 doc.LoadXml(BuildXmlStealth(image));
                 var u = TileUpdateManager.CreateTileUpdaterForApplication(aumid);
-                DisableQueueAll(u);
+                EnsureQueueOff(aumid, u);
 
                 string useTag = PeekFixedTag
                     ? FixedTagOf(aumid)
@@ -467,7 +494,7 @@ namespace TTTTileStudio
                 var doc = new XmlDocument();
                 doc.LoadXml(xml);
                 var updater = TileUpdateManager.CreateTileUpdaterForApplication(aumid);
-                DisableQueueAll(updater);
+                EnsureQueueOff(aumid, updater);
 
                 long tag = System.Threading.Interlocked.Increment(ref _switchTag);
                 updater.Update(new TileNotification(doc)
@@ -500,7 +527,7 @@ namespace TTTTileStudio
             {
                 if (string.IsNullOrWhiteSpace(image)) return "没图";
                 string m = (mode ?? "peek").ToLowerInvariant();
-                if (m != "flip" && m != "fade") m = "peek";   // 老配置残留 none 也按 peek，保证一定有动画
+                if (m != "flip" && m != "fade") m = "peek";
                 if (clearDelayMs > 0) System.Threading.Thread.Sleep(clearDelayMs);
 
 
@@ -547,7 +574,7 @@ namespace TTTTileStudio
                 var doc = new XmlDocument();
                 doc.LoadXml(xml);
                 var updater = TileUpdateManager.CreateTileUpdaterForApplication(aumid);
-                DisableQueueAll(updater);
+                EnsureQueueOff(aumid, updater);
                 long tag = System.Threading.Interlocked.Increment(ref _switchTag);
                 string useTag = PeekFixedTag ? FixedTagOf(aumid) : (fixedTag ?? ("sw" + tag));
                 updater.Update(new TileNotification(doc)
@@ -587,7 +614,7 @@ namespace TTTTileStudio
                 var doc = new XmlDocument();
                 doc.LoadXml(xml);
                 var updater = TileUpdateManager.CreateTileUpdaterForApplication(aumid);
-                DisableQueueAll(updater);
+                EnsureQueueOff(aumid, updater);
 
                 string tag = string.IsNullOrWhiteSpace(fixedTag)
                     ? "fx" + System.Threading.Interlocked.Increment(ref _switchTag)
@@ -633,161 +660,128 @@ namespace TTTTileStudio
         public static string PushPeekPairBatch(IList<PeekPair> items, int gapMs, int repeats,
                                                out string flipTag, out string peekTag)
         {
+            List<int> ignored;
+            return PushPeekPairBatch(items, gapMs, repeats, out flipTag, out peekTag, out ignored);
+        }
+
+        public static string PushPeekPairBatch(IList<PeekPair> items, int gapMs, int repeats,
+                                               out string flipTag, out string peekTag, out List<int> failed)
+        {
             string error = null;
             flipTag = null;
             peekTag = null;
+            failed = new List<int>();
             try
             {
                 if (items == null || items.Count == 0) return null;
                 if (gapMs < 60) gapMs = 60;
                 if (repeats < 1) repeats = 1;
-                var opt = new System.Threading.Tasks.ParallelOptions { MaxDegreeOfParallelism = 16 };
                 int flipCount = 0, peekCount = 0;
                 foreach (var it in items) { if (it.Mode == "flip") flipCount++; else peekCount++; }
 
                 string run = System.Threading.Interlocked.Increment(ref _switchTag).ToString();
                 string runFlipTag = "fl" + run;
                 flipTag = runFlipTag;
-                if (flipCount > 0)
-                {
-                    string xmlAll = null;
-                    bool sameXml = true;
-                    foreach (var it in items)
-                    {
-                        if (it.Mode != "flip") continue;
-                        string fx = string.IsNullOrEmpty(it.ReadyXml)
-                            ? BuildXmlFrame(it.NewImage, false)
-                            : it.ReadyXml;
-                        if (xmlAll == null) xmlAll = fx;
-                        else if (fx != xmlAll) { sameXml = false; break; }
-                    }
-                    if (sameXml && xmlAll != null)
-                    {
-                        var docAll = new XmlDocument();
-                        docAll.LoadXml(xmlAll);
-                        var optAll = new System.Threading.Tasks.ParallelOptions { MaxDegreeOfParallelism = 16 };
-                        Action sendAll = () =>
-                        {
-                            System.Threading.Tasks.Parallel.ForEach(items, optAll, it =>
-                            {
-                                if (it.Mode != "flip") return;
-                                try
-                                {
-                                    var u = TileUpdateManager.CreateTileUpdaterForApplication(it.Aumid);
-                                    DisableQueueAll(u);
-                                    var doc = new XmlDocument();
-                                    doc.LoadXml(xmlAll);
-                                    u.Update(new TileNotification(doc)
-                                    {
-                                        Tag = runFlipTag,
-                                        ExpirationTime = DateTimeOffset.Now.AddDays(1)
-                                    });
-                                    PlaybackLog.Write("pair_step", "run", run, "tile", TileIdOf(it.Aumid),
-                                        "phase", "flip", "tag", runFlipTag, "uri", StagedUri(it.NewImage), "mode", "flip");
-                                }
-                                catch (Exception ex)
-                                {
-                                    System.Threading.Interlocked.CompareExchange(ref error, ex.Message, null);
-                                }
-                            });
-                        };
-                        sendAll();
-                        // 同一份 XML + 同一个 Tag 在翻转落定后再推一次：
-                        // 已到位的块画面零变化（同 Tag 原地替换、不重播动画），
-                        // 只把被 Shell 排到后面的底部一两块纠正过来。
-                        if (error == null)
-                        {
-                            System.Threading.Thread.Sleep(250);
-                            sendAll();
-                        }
-                        return error;
-                    }
-                }
+                var exp = DateTimeOffset.Now.AddDays(1);
+                var bad = new SortedSet<int>();
 
-
-
-
-
-                if (gapMs > 0) System.Threading.Thread.Sleep(gapMs);
-
-
+                if (peekCount > 0 && gapMs > 0) System.Threading.Thread.Sleep(gapMs);
 
                 if (flipCount > 0)
                 {
-                    System.Threading.Tasks.Parallel.ForEach(items, opt, it =>
+                    var opt = new System.Threading.Tasks.ParallelOptions { MaxDegreeOfParallelism = 16 };
+                    var badLock = new object();
+                    System.Threading.Tasks.Parallel.For(0, items.Count, opt, i =>
                     {
+                        var it = items[i];
                         if (it.Mode != "flip") return;
                         try
                         {
                             string fx = string.IsNullOrEmpty(it.ReadyXml)
                                 ? BuildXmlFrame(it.NewImage, false)
                                 : it.ReadyXml;
-                            if (fx.IndexOf("<binding", StringComparison.Ordinal) < 0) return;
+                            if (fx.IndexOf("<binding", StringComparison.Ordinal) < 0)
+                            {
+                                lock (badLock) bad.Add(i);
+                                return;
+                            }
                             var doc = new XmlDocument();
                             doc.LoadXml(fx);
                             var u = TileUpdateManager.CreateTileUpdaterForApplication(it.Aumid);
-                            DisableQueueAll(u);
-                            string flipTagUse = "fl" + run;
+                            EnsureQueueOff(it.Aumid, u);
                             u.Update(new TileNotification(doc)
                             {
-                                Tag = flipTagUse,
-                                ExpirationTime = DateTimeOffset.Now.AddDays(1)
+                                Tag = runFlipTag,
+                                ExpirationTime = exp
                             });
                             PlaybackLog.Write("pair_step", "run", run, "tile", TileIdOf(it.Aumid),
-                                "phase", "flip", "tag", flipTagUse, "uri", StagedUri(it.NewImage), "mode", "flip");
+                                "phase", "flip", "tag", runFlipTag, "uri", StagedUri(it.NewImage), "mode", "flip");
                         }
                         catch (Exception ex)
                         {
-                            System.Threading.Interlocked.CompareExchange(ref error, ex.Message, null);
+                            lock (badLock)
+                            {
+                                if (error == null) error = ex.Message;
+                                bad.Add(i);
+                            }
                         }
                     });
                 }
-
 
                 if (peekCount > 0)
                 {
                     string lastTag = null;
                     for (int k = 0; k < repeats; k++)
                     {
-                        int kk = k;
                         string tagK = "ps" + run + "_" + k;
                         if (k == repeats - 1) lastTag = tagK;
-                        System.Threading.Tasks.Parallel.ForEach(items, opt, it =>
+                        for (int i = 0; i < items.Count; i++)
                         {
-                            if (it.Mode == "flip") return;
+                            var it = items[i];
+                            if (it.Mode == "flip") continue;
                             try
                             {
                                 var doc = new XmlDocument();
                                 doc.LoadXml(BuildXmlPeekPair(it.OldImage, it.NewImage, "", false, PeekBgOverlay));
                                 var u = TileUpdateManager.CreateTileUpdaterForApplication(it.Aumid);
-                                MaybeDisableQueue(u);
+                                MaybeDisableQueue(it.Aumid, u);
                                 string useTag = PeekFixedTag ? FixedTagOf(it.Aumid) : tagK;
                                 u.Update(new TileNotification(doc)
                                 {
                                     Tag = useTag,
-                                    ExpirationTime = DateTimeOffset.Now.AddDays(1)
+                                    ExpirationTime = exp
                                 });
                                 PlaybackLog.Write("pair_step", "run", run, "tile", TileIdOf(it.Aumid),
-                                    "phase", "peek" + kk, "tag", useTag,
-                                    "uri", StagedUri(it.NewImage), "mode", "peek", "frame", kk,
+                                    "phase", "peek" + k, "tag", useTag,
+                                    "uri", StagedUri(it.NewImage), "mode", "peek", "frame", k,
                                     "noQ", DisableQueueOnPush ? 0 : 1,
                                     "fixedTag", PeekFixedTag ? 1 : 0);
+                                bad.Remove(i);
                             }
                             catch (Exception ex)
                             {
-                                System.Threading.Interlocked.CompareExchange(ref error, ex.Message, null);
+                                if (error == null) error = ex.Message;
+                                bad.Add(i);
                             }
-                        });
+                        }
                         if (k < repeats - 1) System.Threading.Thread.Sleep(gapMs);
                     }
                     peekTag = lastTag;
                 }
-                PeekLog("ANIMPAIR flip=" + flipCount + " peek=" + peekCount + " repeats=" + repeats + " gap=" + gapMs + "ms");
+
+                failed = new List<int>(bad);
+                PeekLog("ANIMPAIR flip=" + flipCount + " peek=" + peekCount + " repeats=" + repeats + " gap=" + gapMs + "ms failed=" + failed.Count);
                 PlaybackLog.Write("anim_pair", "run", run, "flip", flipCount, "peek", peekCount,
-                    "repeats", repeats, "gapMs", gapMs);
-                return error;
+                    "repeats", repeats, "gapMs", gapMs, "failed", failed.Count);
+                return failed.Count > 0 ? (error ?? "失败") : null;
             }
-            catch (Exception ex) { return ex.GetType().Name + "：" + ex.Message; }
+            catch (Exception ex)
+            {
+                failed = new List<int>();
+                if (items != null)
+                    for (int i = 0; i < items.Count; i++) failed.Add(i);
+                return ex.GetType().Name + "：" + ex.Message;
+            }
         }
 
         public static string PushPeekTwoStepBatch(IList<PeekPair> items, int stepGapMs, out string error)
@@ -804,7 +798,7 @@ namespace TTTTileStudio
 
 
                 int intra = _peekIntraMs < 0 ? 0 : (_peekIntraMs > 200 ? 200 : _peekIntraMs);
-                if (intra == 0) intra = 40;   // 0 会让 8 块挤在同一毫秒，Shell 只处理两三块
+                if (intra == 0) intra = 40;
 
                 foreach (var it in items)
                 {
@@ -817,7 +811,7 @@ namespace TTTTileStudio
                         var doc = new XmlDocument();
                         doc.LoadXml(BuildXmlPeekPair(oldU, it.NewImage, "", false, PeekBgOverlay));
                         var u = TileUpdateManager.CreateTileUpdaterForApplication(it.Aumid);
-                        MaybeDisableQueue(u);
+                        MaybeDisableQueue(it.Aumid, u);
                         u.Update(new TileNotification(doc) { Tag = tag, ExpirationTime = exp });
                     }
                     catch (Exception ex) { err = ex.Message; }
@@ -868,7 +862,7 @@ namespace TTTTileStudio
                 int gap = stepGapMs < 150 ? 150 : (stepGapMs > 1200 ? 1200 : stepGapMs);
 
                 var u = TileUpdateManager.CreateTileUpdaterForApplication(aumid);
-                MaybeDisableQueue(u);
+                MaybeDisableQueue(aumid, u);
                 string tag = PeekFixedTag
                     ? FixedTagOf(aumid)
                     : ("p2" + System.Threading.Interlocked.Increment(ref _switchTag));
@@ -945,7 +939,7 @@ namespace TTTTileStudio
                 var doc = new XmlDocument();
                 doc.LoadXml(px);
                 var u = TileUpdateManager.CreateTileUpdaterForApplication(aumid);
-                DisableQueueAll(u);
+                EnsureQueueOff(aumid, u);
                 string tag = PeekFixedTag ? FixedTagOf(aumid) : ("fx" + TileIdOf(aumid));
                 u.Update(new TileNotification(doc)
                 {
@@ -965,9 +959,9 @@ namespace TTTTileStudio
 
         public static bool DisableQueueOnPush { get; set; } = true;
 
-        private static void MaybeDisableQueue(TileUpdater updater)
+        private static void MaybeDisableQueue(string aumid, TileUpdater updater)
         {
-            if (DisableQueueOnPush) DisableQueueAll(updater);
+            EnsureQueueOff(aumid, updater);
         }
 
         private static bool PushFrame(string aumid, string image, bool withPeek, string fixedTag,
@@ -981,7 +975,7 @@ namespace TTTTileStudio
                 var doc = new XmlDocument();
                 doc.LoadXml(xml);
                 var updater = TileUpdateManager.CreateTileUpdaterForApplication(aumid);
-                DisableQueueAll(updater);
+                EnsureQueueOff(aumid, updater);
                 long tag = System.Threading.Interlocked.Increment(ref _switchTag);
                 string useTag = PeekFixedTag ? FixedTagOf(aumid) : (fixedTag ?? ("sw" + tag));
                 updater.Update(new TileNotification(doc)
@@ -1153,6 +1147,7 @@ namespace TTTTileStudio
             catch { return ""; }
         }
 
+
         private static string StageImage(string localPath)
         {
             if (string.IsNullOrWhiteSpace(localPath)) return "";
@@ -1313,11 +1308,22 @@ namespace TTTTileStudio
 
         private static string InitAsciiStageDir()
         {
-            string[] candidates =
+
+            var candidates = new List<string>();
+            try
             {
-                @"C:\Users\Public\TTTTileStudio\tiles",
-                @"C:\ProgramData\TTTTileStudio\tiles"
-            };
+                string pub = Environment.GetEnvironmentVariable("PUBLIC");
+                if (!string.IsNullOrWhiteSpace(pub))
+                    candidates.Add(Path.Combine(pub, "TTTTileStudio", "tiles"));
+            }
+            catch { }
+            try
+            {
+                string common = Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData);
+                if (!string.IsNullOrWhiteSpace(common))
+                    candidates.Add(Path.Combine(common, "TTTTileStudio", "tiles"));
+            }
+            catch { }
             foreach (string c in candidates)
             {
                 try { Directory.CreateDirectory(c); return c; }

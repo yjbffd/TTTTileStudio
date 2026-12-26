@@ -13,12 +13,13 @@ namespace TTTTileStudio
             error = null;
             if (t == null) { error = "没有这块磁贴"; return false; }
 
+
             string sL = FirstNonEmpty(t.StaticLarge, t.Large);
             string sW = FirstNonEmpty(t.StaticWide, t.Wide, sL);
             string sM = FirstNonEmpty(t.StaticMedium, t.Medium, sL);
             string sS = FirstNonEmpty(t.StaticSmall, t.Small, sL);
 
-            string any = FirstNonEmpty(sL, sM, sW, sS, t.Large, t.Medium, t.Wide, t.Small);
+            string any = FirstNonEmpty(sL, sM, sW, sS, t.StaticLarge, t.StaticMedium, t.StaticWide, t.StaticSmall, t.Large, t.Medium, t.Wide, t.Small);
             if (string.IsNullOrEmpty(any) || !File.Exists(any))
             {
                 error = "这块还没有图，静态图保持占位";

@@ -11,6 +11,7 @@ using System.Drawing.Drawing2D;
 using System.Drawing.Imaging;
 using System.IO;
 using System.Text.Json;
+using SkiaSharp;
 using Windows.ApplicationModel.DataTransfer;
 using Windows.Storage;
 
@@ -21,9 +22,11 @@ namespace TTTTileStudio
         private const double DisplayScale = 0.8;
         private const double Handle = 16;
         private const double MinScale = 0.05, MaxScale = 4.0;
+        private const double DefaultImportScale = 0.15;
         private const double UnitPixel = 71 * DisplayScale;
         private const double MinGap = 6.0;
-        private const double Cell = UnitPixel + MinGap;
+        private const double MinView = 0.1, MaxView = 4.0;
+        private const double SnapDist = 12.0;
 
         private sealed class Photo
         {
@@ -31,6 +34,7 @@ namespace TTTTileStudio
             public string Path;
             public Microsoft.UI.Xaml.Controls.Image Visual;
             public double X, Y, Scale;
+            public int Z;
             public double W { get { return Bmp.Width * Scale; } }
             public double H { get { return Bmp.Height * Scale; } }
         }
@@ -38,17 +42,17 @@ namespace TTTTileStudio
         private sealed class CutBox
         {
             public string Kind;
-            public int Col, Row, CellsW, CellsH;
             public double X, Y, W, H;
             public Border Visual;
             public TextBlock Label;
         }
 
         private readonly List<Photo> _photos = new List<Photo>();
+        private int _zTop = 0;
         private readonly List<CutBox> _boxes = new List<CutBox>();
-        private readonly HashSet<(int, int)> _occupied = new HashSet<(int, int)>();
         private int _selBox = -1, _selPhoto = -1;
         private double _gridX = 40, _gridY = 40;
+        private double _viewScale = 1.0, _viewX = 0, _viewY = 0;
         private string _mode = "";
         private bool _dialDragging = false;
         private double _snapValue = 24;
@@ -56,6 +60,8 @@ namespace TTTTileStudio
         private readonly List<TextBlock> _dialRows = new List<TextBlock>();
 
         private bool _zoomDragging = false;
+        private int _zoomIdx = 0;
+        private bool _isFullscreen = false;
         private double _zoomValue = 1.00;
         private double _zoomStartY = 0, _zoomStartValue = 0;
         private readonly List<TextBlock> _zoomDialRows = new List<TextBlock>();
@@ -64,6 +70,7 @@ namespace TTTTileStudio
         private bool _pulling = false, _suppressClick = false;
         private Windows.Foundation.Point _pressPt;
         private Windows.Foundation.Point _last;
+        private double _grabX = 0, _grabY = 0;
 
         private static readonly System.Drawing.Color Accent = System.Drawing.Color.FromArgb(255, 91, 124, 246);
         private static readonly System.Drawing.Color Idle = System.Drawing.Color.FromArgb(255, 150, 158, 174);
@@ -79,7 +86,14 @@ namespace TTTTileStudio
                 this.AddHandler(UIElement.PointerReleasedEvent, new PointerEventHandler(OnPullReleased), true);
                 BuildDialWheel();
                 BuildZoomWheel();
-                UpdateOut();
+                Board.SizeChanged += delegate { ApplyBoardClip(); };
+                ApplyBoardClip();
+            };
+
+            Unloaded += delegate
+            {
+                if (_isFullscreen) SetCutterFullscreen(false);
+                ClearPhotos();
             };
         }
 
@@ -94,8 +108,23 @@ namespace TTTTileStudio
             }
         }
 
-        private static string KindForCells(int cw, int ch)
+        private static (double W, double H) BoxSizeOf(string kind)
         {
+            int uw = 1, uh = 1;
+            switch (kind)
+            {
+                case "large": uw = 4; uh = 4; break;
+                case "wide": uw = 4; uh = 2; break;
+                case "medium": uw = 2; uh = 2; break;
+            }
+            return (uw * UnitPixel + (uw - 1) * MinGap, uh * UnitPixel + (uh - 1) * MinGap);
+        }
+
+        private static string KindForSize(double w, double h)
+        {
+            double step = UnitPixel + MinGap;
+            int cw = Math.Max(1, (int)Math.Round((w + MinGap) / step));
+            int ch = Math.Max(1, (int)Math.Round((h + MinGap) / step));
             bool wide = cw >= ch * 2;
             if (cw >= 4 && ch >= 4) return "large";
             if (wide && cw >= 4 && ch >= 2) return "wide";
@@ -223,15 +252,28 @@ namespace TTTTileStudio
             UpdateZoomUi(_zoomValue);
         }
 
+        private int ZoomIdx()
+        {
+            if (_photos.Count == 0) return 0;
+            if (_selPhoto >= 0 && _selPhoto < _photos.Count) return _selPhoto;
+            return Math.Max(0, Math.Min(_photos.Count - 1, _zoomIdx));
+        }
+
+        private double CurrentZoom()
+        {
+            if (_photos.Count == 0) return _zoomValue;
+            return _photos[ZoomIdx()].Scale;
+        }
+
         private void UpdateZoomUi(double v)
         {
-            _zoomValue = Math.Max(0.10, Math.Min(4.00, v));
+            _zoomValue = Math.Max(MinScale, Math.Min(MaxScale, v));
             int pct = (int)Math.Round(_zoomValue * 100);
             if (BtnZoom != null) BtnZoom.Content = pct + "%";
             if (ZoomDialValue != null) ZoomDialValue.Text = "缩放 " + pct + "%";
             for (int i = 0; i < _zoomDialRows.Count; i++)
             {
-                int n = Math.Max(10, Math.Min(400, pct + (i - 2)));
+                int n = Math.Max((int)Math.Round(MinScale * 100), Math.Min((int)Math.Round(MaxScale * 100), pct + (i - 2)));
                 var t = _zoomDialRows[i];
                 t.Text = n + "%";
                 int d = Math.Abs(i - 2);
@@ -242,31 +284,91 @@ namespace TTTTileStudio
 
         private void ApplyZoom(double v)
         {
-            UpdateZoomUi(v);
+            double s = Math.Max(MinScale, Math.Min(MaxScale, v));
+            UpdateZoomUi(s);
             if (_photos.Count == 0) return;
-            int idx = _selPhoto >= 0 ? _selPhoto : 0;
+            int idx = ZoomIdx();
             var p = _photos[idx];
-            double s = _zoomValue;
             if (Math.Abs(s - p.Scale) < 0.000001) return;
             p.Scale = s;
             Render();
-            SetStatus("第 " + (idx + 1) + " 张图片缩放 " + Math.Round(s * 100) + "%");
         }
 
-        private void OnZoomUpClick(object sender, RoutedEventArgs e) { ApplyZoom(_zoomValue + 0.01); }
-        private void OnZoomDownClick(object sender, RoutedEventArgs e) { ApplyZoom(_zoomValue - 0.01); }
+        private void OnZoomUpClick(object sender, RoutedEventArgs e) { ApplyZoom(CurrentZoom() + 0.01); }
+        private void OnZoomDownClick(object sender, RoutedEventArgs e) { ApplyZoom(CurrentZoom() - 0.01); }
+
+        private void OnFullscreenClick(object sender, RoutedEventArgs e)
+        {
+            SetCutterFullscreen(!_isFullscreen);
+        }
+
+        private void SetCutterFullscreen(bool on)
+        {
+            _isFullscreen = on;
+            if (IconFullscreen != null) IconFullscreen.Glyph = on ? "\uE73F" : "\uE740";
+            try
+            {
+                var win = App.MainWindow as MainWindow;
+                if (win != null) win.SetCutterFullscreen(on);
+            }
+            catch { }
+        }
+
+        private void OnBoardZoomOutClick(object sender, RoutedEventArgs e) { ZoomBoard(-0.1); }
+        private void OnBoardZoomInClick(object sender, RoutedEventArgs e) { ZoomBoard(0.1); }
+
+        private void ApplyBoardClip()
+        {
+            Board.Clip = new RectangleGeometry
+            {
+                Rect = new Windows.Foundation.Rect(0, 0, Board.ActualWidth, Board.ActualHeight)
+            };
+        }
+
+        private void ApplyBoardView()
+        {
+            if (BoardTf == null) return;
+            BoardTf.ScaleX = _viewScale; BoardTf.ScaleY = _viewScale;
+            BoardTf.TranslateX = _viewX; BoardTf.TranslateY = _viewY;
+        }
+
+        private void ResetBoardView()
+        {
+            _viewScale = 1.0; _viewX = 0; _viewY = 0;
+            ApplyBoardView();
+        }
+
+
+        private void ZoomBoard(double delta)
+        {
+            double old = _viewScale;
+            double ns = Math.Max(MinView, Math.Min(MaxView, Math.Round(old + delta, 2)));
+            if (Math.Abs(ns - old) < 0.0001) return;
+            double ax = Board.ActualWidth / 2, ay = Board.ActualHeight / 2;
+            double cx = (ax - _viewX) / old, cy = (ay - _viewY) / old;
+            _viewScale = ns;
+            _viewX = ax - cx * ns;
+            _viewY = ay - cy * ns;
+            ApplyBoardView();
+        }
+
+        private Windows.Foundation.Point ContentPoint(PointerRoutedEventArgs e)
+        {
+            var v = e.GetCurrentPoint(Board).Position;
+            return new Windows.Foundation.Point((v.X - _viewX) / _viewScale, (v.Y - _viewY) / _viewScale);
+        }
 
         private void OnZoomWheel(object sender, PointerRoutedEventArgs e)
         {
             int d = e.GetCurrentPoint(BtnZoom).Properties.MouseWheelDelta;
-            ApplyZoom(_zoomValue + (d > 0 ? 0.02 : -0.02));
+            ApplyZoom(CurrentZoom() + (d > 0 ? 0.02 : -0.02));
             e.Handled = true;
         }
 
         private void OnZoomDialWheel(object sender, PointerRoutedEventArgs e)
         {
             int d = e.GetCurrentPoint(ZoomDial).Properties.MouseWheelDelta;
-            ApplyZoom(_zoomValue + (d > 0 ? 0.02 : -0.02));
+            ApplyZoom(CurrentZoom() + (d > 0 ? 0.02 : -0.02));
             e.Handled = true;
         }
 
@@ -274,7 +376,7 @@ namespace TTTTileStudio
         {
             _zoomDragging = true;
             _zoomStartY = e.GetCurrentPoint(ZoomDial).Position.Y;
-            _zoomStartValue = _zoomValue;
+            _zoomStartValue = CurrentZoom();
             try { ZoomDial.CapturePointer(e.Pointer); } catch { }
             e.Handled = true;
         }
@@ -283,7 +385,7 @@ namespace TTTTileStudio
         {
             if (!_zoomDragging) return;
             double dy = e.GetCurrentPoint(ZoomDial).Position.Y - _zoomStartY;
-            ApplyZoom(Math.Max(0.10, Math.Min(4.00, _zoomStartValue - dy / 600.0)));
+            ApplyZoom(_zoomStartValue - dy / 600.0);
         }
 
         private void OnZoomDialReleased(object sender, PointerRoutedEventArgs e)
@@ -305,20 +407,23 @@ namespace TTTTileStudio
             }
         }
 
-        private string OutputDir()
+        private static string OutputRoot()
         {
-            string baseDir = (_photos.Count > 0 && !string.IsNullOrEmpty(_photos[0].Path)
-                              && Path.GetDirectoryName(_photos[0].Path) != null)
-                ? Path.GetDirectoryName(_photos[0].Path)
-                : StudioStore.DataDir;
-            string d = Path.Combine(baseDir, "Picture");
-            Directory.CreateDirectory(d);
-            return d;
+            string root = Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.MyPictures), "TileStudio");
+            Directory.CreateDirectory(root);
+            return root;
         }
 
-        private void UpdateOut()
+        private static string NewRunDir(string parent)
         {
-            try { TxtOut.Text = "输出目录：" + OutputDir(); } catch { }
+            Directory.CreateDirectory(parent);
+            string stamp = DateTime.Now.ToString("MMdd-HHmmss");
+            string d = Path.Combine(parent, stamp);
+            int n = 2;
+            while (Directory.Exists(d)) d = Path.Combine(parent, stamp + "_" + n++);
+            Directory.CreateDirectory(d);
+            return d;
         }
 
         private double FitScale(Bitmap b)
@@ -331,11 +436,32 @@ namespace TTTTileStudio
         {
             foreach (var p in _photos)
             {
-                Board.Children.Remove(p.Visual);
+                BoardContent.Children.Remove(p.Visual);
                 p.Bmp.Dispose();
             }
             _photos.Clear();
             _selPhoto = -1;
+            _zoomIdx = 0;
+            ResetBoardView();
+        }
+
+        private static byte[] DecodeToPng(string path)
+        {
+            using (var codec = SKCodec.Create(path))
+            {
+                if (codec == null) throw new InvalidOperationException("不支持的图片格式");
+                using (var bmp = SKBitmap.Decode(codec))
+                using (var image = SKImage.FromBitmap(bmp))
+                using (var data = image.Encode(SKEncodedImageFormat.Png, 100))
+                    return data.ToArray();
+            }
+        }
+
+        private static Bitmap BitmapFromPng(byte[] png)
+        {
+            using (var ms = new MemoryStream(png))
+            using (var tmp = new Bitmap(ms))
+                return tmp.Clone(new Rectangle(0, 0, tmp.Width, tmp.Height), PixelFormat.Format32bppArgb);
         }
 
         private void LoadImage(string path, bool append)
@@ -343,14 +469,21 @@ namespace TTTTileStudio
             try
             {
                 if (!append) ClearPhotos();
-                var bmp = new Bitmap(path);
+                byte[] decoded = null;
+                Bitmap bmp;
+                try { bmp = new Bitmap(path); }
+                catch
+                {
+                    decoded = DecodeToPng(path);
+                    bmp = BitmapFromPng(decoded);
+                }
                 double cw = Math.Max(1, Board.ActualWidth), ch = Math.Max(1, Board.ActualHeight);
                 double s; double x, y;
                 if (_photos.Count == 0)
                 {
-                    s = FitScale(bmp);
-                    x = (cw - bmp.Width * s) / 2;
-                    y = (ch - bmp.Height * s) / 2;
+                    s = DefaultImportScale;
+                    x = Math.Max(0, (cw - bmp.Width * s) / 2);
+                    y = Math.Max(0, (ch - bmp.Height * s) / 2);
                     _gridX = x; _gridY = y;
                 }
                 else
@@ -360,25 +493,28 @@ namespace TTTTileStudio
                     y = _photos[0].Y + _photos.Count * 12;
                 }
 
-                var visual = new Microsoft.UI.Xaml.Controls.Image
+                var visual = new Microsoft.UI.Xaml.Controls.Image { Stretch = Stretch.Fill };
+                if (decoded != null)
                 {
-                    Source = new BitmapImage(new Uri(path, UriKind.Absolute)),
-                    Stretch = Stretch.Fill
-                };
+                    var bi = new BitmapImage();
+                    using (var ms = new MemoryStream(decoded))
+                    using (var ras = ms.AsRandomAccessStream())
+                        bi.SetSource(ras);
+                    visual.Source = bi;
+                }
+                else visual.Source = new BitmapImage(new Uri(path, UriKind.Absolute));
                 visual.RightTapped += OnPhotoRightTapped;
-                var photo = new Photo { Bmp = bmp, Path = path, Visual = visual, X = x, Y = y, Scale = s };
+                var photo = new Photo { Bmp = bmp, Path = path, Visual = visual, X = x, Y = y, Scale = s, Z = ++_zTop };
                 _photos.Add(photo);
-                Board.Children.Add(visual);
+                BoardContent.Children.Add(visual);
                 _selPhoto = _photos.Count - 1;
+                _zoomIdx = _selPhoto;
 
-                TxtFile.Text = Path.GetFileName(path) + "  ·  " + bmp.Width + "×" + bmp.Height
-                               + (_photos.Count > 1 ? "  ·  共 " + _photos.Count + " 张" : "");
-                if (_photos.Count == 1) RegridAll();
+                if (_photos.Count == 1) { ResetBoardView(); RepackAll(); }
                 _zoomValue = _photos[_selPhoto].Scale;
                 UpdateZoomUi(_zoomValue);
-                UpdateOut();
                 Render();
-                SetStatus(append && _photos.Count > 1 ? "已追加第 " + _photos.Count + " 张照片可重叠" : "图片已载入，添加磁贴即可切图");
+
             }
             catch (Exception ex) { SetStatus("打不开图片：" + ex.Message); }
         }
@@ -415,10 +551,8 @@ namespace TTTTileStudio
                 var f = items[0] as StorageFile;
                 if (f == null) return;
                 string ext = Path.GetExtension(f.Path).ToLowerInvariant();
-                if (Array.IndexOf(new[] { ".png", ".jpg", ".jpeg", ".bmp", ".gif", ".webp" }, ext) < 0)
-                { SetStatus("拖进来的不是图片"); return; }
+                if (Array.IndexOf(new[] { ".png", ".jpg", ".jpeg", ".bmp", ".gif", ".webp" }, ext) < 0) return;
                 LoadImage(f.Path, true);
-                SetStatus("已拖入 " + f.Name);
             }
             catch (Exception ex) { SetStatus("拖入失败：" + ex.Message); }
         }
@@ -444,7 +578,7 @@ namespace TTTTileStudio
             if (btn == null) return;
             _suppressClick = false;
             _pendingKind = btn.Tag as string;
-            _pressPt = e.GetCurrentPoint(Board).Position;
+            _pressPt = ContentPoint(e);
             _pulling = false;
             try { btn.CapturePointer(e.Pointer); } catch { }
         }
@@ -452,7 +586,7 @@ namespace TTTTileStudio
         private void OnPullMoved(object sender, PointerRoutedEventArgs e)
         {
             if (_pendingKind.Length == 0) return;
-            var pt = e.GetCurrentPoint(Board).Position;
+            var pt = ContentPoint(e);
             if (!_pulling)
             {
                 if (Math.Abs(pt.X - _pressPt.X) + Math.Abs(pt.Y - _pressPt.Y) < 8) return;
@@ -463,7 +597,8 @@ namespace TTTTileStudio
             if (_selBox >= 0 && _selBox < _boxes.Count)
             {
                 var b = _boxes[_selBox];
-                b.X = pt.X - b.W / 2; b.Y = pt.Y - b.H / 2;
+                var sg = SnapPos(b, OthersOf(_selBox), pt.X - b.W / 2, pt.Y - b.H / 2);
+                b.X = sg.X; b.Y = sg.Y;
                 Render();
             }
             e.Handled = true;
@@ -474,9 +609,8 @@ namespace TTTTileStudio
             if (_pendingKind.Length == 0) return;
             if (_pulling && _selBox >= 0 && _selBox < _boxes.Count)
             {
-                SnapBoxToGrid(_boxes[_selBox], _selBox);
+                SnapBox(_boxes[_selBox], _selBox);
                 Render();
-                SetStatus("已拉出" + NameOf(_pendingKind) + "磁贴并吸附网格");
             }
             _pendingKind = ""; _pulling = false;
         }
@@ -489,116 +623,206 @@ namespace TTTTileStudio
             p.X = (Board.ActualWidth - p.W) / 2;
             p.Y = (Board.ActualHeight - p.H) / 2;
             _gridX = p.X; _gridY = p.Y;
-            RegridAll();
-            UpdateZoomUi(p.Scale);
+            ResetBoardView();
+            RepackAll();
+            _zoomValue = _photos[ZoomIdx()].Scale;
+            UpdateZoomUi(_zoomValue);
             Render();
         }
 
         private void OnFitClick(object sender, RoutedEventArgs e) { Fit(); }
 
-        private void OnBoardSizeChanged(object sender, SizeChangedEventArgs e)
+        private static bool OverlapsAt(IList<CutBox> others, double x, double y, double w, double h)
         {
-            if (_photos.Count > 0 && e.PreviousSize.Width < 10) Fit();
+            for (int i = 0; i < others.Count; i++)
+            {
+                var o = others[i];
+                if (x < o.X + o.W + MinGap && x + w + MinGap > o.X &&
+                    y < o.Y + o.H + MinGap && y + h + MinGap > o.Y)
+                    return true;
+            }
+            return false;
         }
 
-        private int GridCols()
+
+        private (double X, double Y) FindSlot(string kind, IList<CutBox> others)
         {
-            double w = _photos.Count > 0 ? _photos[0].W : Board.ActualWidth;
-            return Math.Max(4, (int)(w / Cell));
+            var (bw, bh) = BoxSizeOf(kind);
+            double ox = _gridX, oy = _gridY;
+            var cands = new List<(double X, double Y)> { (ox, oy) };
+            foreach (var o in others)
+            {
+                cands.Add((o.X + o.W + MinGap, o.Y));
+                cands.Add((o.X, o.Y + o.H + MinGap));
+                cands.Add((o.X + o.W - bw, o.Y + o.H + MinGap));
+                cands.Add((o.X + o.W + MinGap, o.Y + o.H - bh));
+                cands.Add((o.X - bw - MinGap, o.Y));
+                cands.Add((o.X, o.Y - bh - MinGap));
+            }
+
+            bool hasPhoto = _photos.Count > 0;
+            double px = hasPhoto ? _photos[0].X : ox, py = hasPhoto ? _photos[0].Y : oy;
+            double pr = px + (hasPhoto ? _photos[0].W : 0), pb = py + (hasPhoto ? _photos[0].H : 0);
+
+            bool found = false;
+            double bestX = 0, bestY = 0;
+            foreach (var c in cands)
+            {
+                bool inside = !hasPhoto || (c.X >= px - 0.5 && c.Y >= py - 0.5 && c.X + bw <= pr + 0.5 && c.Y + bh <= pb + 0.5);
+                if (!inside || OverlapsAt(others, c.X, c.Y, bw, bh)) continue;
+                if (!found || c.Y < bestY - 0.5 || (Math.Abs(c.Y - bestY) <= 0.5 && c.X < bestX - 0.5))
+                { found = true; bestX = c.X; bestY = c.Y; }
+            }
+            if (!found)
+            {
+                double bestOver = double.MaxValue;
+                foreach (var c in cands)
+                {
+                    if (c.X < ox - 0.5 || c.Y < oy - 0.5) continue;
+                    if (OverlapsAt(others, c.X, c.Y, bw, bh)) continue;
+                    double over = hasPhoto ? Math.Max(0, c.X + bw - pr) + Math.Max(0, c.Y + bh - pb) : 0;
+                    if (!found || over < bestOver - 0.5 ||
+                        (Math.Abs(over - bestOver) <= 0.5 &&
+                         (c.Y < bestY - 0.5 || (Math.Abs(c.Y - bestY) <= 0.5 && c.X < bestX - 0.5))))
+                    { found = true; bestOver = over; bestX = c.X; bestY = c.Y; }
+                }
+            }
+            if (found) return (bestX, bestY);
+
+            double fx = ox, fy = oy;
+            if (others.Count > 0)
+            {
+                double bottom = double.MinValue, left = double.MaxValue;
+                foreach (var o in others)
+                {
+                    if (o.Y + o.H > bottom) bottom = o.Y + o.H;
+                    if (o.X < left) left = o.X;
+                }
+                fx = Math.Max(ox, left);
+                fy = bottom + MinGap;
+            }
+            int guard = 0;
+            while (OverlapsAt(others, fx, fy, bw, bh) && guard++ < 200) fy += MinGap + 1;
+            return (fx, fy);
         }
 
-        private bool FreeAt(int col, int row, int cw, int ch)
+        private void RepackAll()
         {
-            for (int r = row; r < row + ch; r++)
-                for (int c = col; c < col + cw; c++)
-                    if (_occupied.Contains((c, r))) return false;
-            return true;
-        }
-
-        private (int Col, int Row) FindSlot(int cw, int ch)
-        {
-            int cols = GridCols();
-            for (int row = 0; row < 64; row++)
-                for (int col = 0; col <= cols - cw; col++)
-                    if (FreeAt(col, row, cw, ch)) return (col, row);
-            return (0, 0);
-        }
-
-        private void Mark(CutBox b)
-        {
-            for (int r = b.Row; r < b.Row + b.CellsH; r++)
-                for (int c = b.Col; c < b.Col + b.CellsW; c++)
-                    _occupied.Add((c, r));
-        }
-
-        private void RebuildOccupancy(int skip = -1)
-        {
-            _occupied.Clear();
-            for (int i = 0; i < _boxes.Count; i++)
-                if (i != skip) Mark(_boxes[i]);
-        }
-
-        private void PlaceAtGrid(CutBox b, int col, int row)
-        {
-            b.Col = col; b.Row = row;
-            b.X = _gridX + col * Cell;
-            b.Y = _gridY + row * Cell;
-            b.W = b.CellsW * UnitPixel + (b.CellsW - 1) * MinGap;
-            b.H = b.CellsH * UnitPixel + (b.CellsH - 1) * MinGap;
-        }
-
-        private void RegridAll()
-        {
-            _occupied.Clear();
+            var placed = new List<CutBox>();
             foreach (var b in _boxes)
             {
-                var s = FindSlot(b.CellsW, b.CellsH);
-                PlaceAtGrid(b, s.Col, s.Row);
-                Mark(b);
+                var (w, h) = BoxSizeOf(b.Kind);
+                b.W = w; b.H = h;
+                var (x, y) = FindSlot(b.Kind, placed);
+                b.X = x; b.Y = y;
+                placed.Add(b);
             }
         }
 
-        private void SnapBoxToGrid(CutBox b, int selfIndex)
+        private List<CutBox> OthersOf(int selfIndex)
         {
-            int cols = GridCols();
-            int col = (int)Math.Round((b.X - _gridX) / Cell);
-            int row = (int)Math.Round((b.Y - _gridY) / Cell);
-            col = Math.Max(0, Math.Min(Math.Max(0, cols - b.CellsW), col));
-            row = Math.Max(0, row);
-            RebuildOccupancy(selfIndex);
-            if (!FreeAt(col, row, b.CellsW, b.CellsH))
+            var others = new List<CutBox>();
+            for (int i = 0; i < _boxes.Count; i++)
+                if (i != selfIndex) others.Add(_boxes[i]);
+            return others;
+        }
+
+
+        private (double X, double Y) SnapPos(CutBox b, IList<CutBox> others, double x0, double y0)
+        {
+            var xs = new List<double>();
+            var ys = new List<double>();
+            void Consider(double ox, double oy, double ow, double oh)
             {
-                var s = FindSlot(b.CellsW, b.CellsH);
-                col = s.Col; row = s.Row;
+                bool hOverlap = x0 < ox + ow && x0 + b.W > ox;
+                bool vOverlap = y0 < oy + oh && y0 + b.H > oy;
+                if (vOverlap)
+                {
+                    xs.Add(ox - b.W - MinGap); xs.Add(ox + ow + MinGap);
+                    xs.Add(ox); xs.Add(ox + ow - b.W);
+                }
+                if (hOverlap)
+                {
+                    ys.Add(oy - b.H - MinGap); ys.Add(oy + oh + MinGap);
+                    ys.Add(oy); ys.Add(oy + oh - b.H);
+                }
             }
-            PlaceAtGrid(b, col, row);
-            RebuildOccupancy();
+            if (_photos.Count > 0)
+            {
+                var p = _photos[0];
+                Consider(p.X, p.Y, p.W, p.H);
+            }
+            foreach (var o in others) Consider(o.X, o.Y, o.W, o.H);
+
+            bool hasX = false, hasY = false;
+            double bx = x0, by = y0, dX = SnapDist, dY = SnapDist;
+            foreach (double c in xs)
+            {
+                double d = Math.Abs(c - x0);
+                if (d <= dX) { dX = d; bx = c; hasX = true; }
+            }
+            foreach (double c in ys)
+            {
+                double d = Math.Abs(c - y0);
+                if (d <= dY) { dY = d; by = c; hasY = true; }
+            }
+
+            if (hasX && hasY && !OverlapsAt(others, bx, by, b.W, b.H)) return (bx, by);
+            if (hasX && !OverlapsAt(others, bx, y0, b.W, b.H)) return (bx, y0);
+            if (hasY && !OverlapsAt(others, x0, by, b.W, b.H)) return (x0, by);
+            return (x0, y0);
+        }
+
+
+        private void SnapBox(CutBox b, int selfIndex)
+        {
+            var others = OthersOf(selfIndex);
+            var (x, y) = SnapPos(b, others, b.X, b.Y);
+            if (Math.Abs(x - b.X) > 0.01 || Math.Abs(y - b.Y) > 0.01) { b.X = x; b.Y = y; return; }
+            if (OverlapsAt(others, b.X, b.Y, b.W, b.H))
+            {
+                var slot = FindSlot(b.Kind, others);
+                b.X = slot.X; b.Y = slot.Y;
+                return;
+            }
+            if (_photos.Count == 0) return;
+            var p = _photos[0];
+            if (p.W < b.W || p.H < b.H) return;
+            bool outside = b.X < p.X - 0.5 || b.Y < p.Y - 0.5 ||
+                           b.X + b.W > p.X + p.W + 0.5 || b.Y + b.H > p.Y + p.H + 0.5;
+            if (!outside) return;
+            double cx = Math.Max(p.X, Math.Min(p.X + p.W - b.W, b.X));
+            double cy = Math.Max(p.Y, Math.Min(p.Y + p.H - b.H, b.Y));
+            if (OverlapsAt(others, cx, cy, b.W, b.H))
+            {
+                var slot = FindSlot(b.Kind, others);
+                b.X = slot.X; b.Y = slot.Y;
+                return;
+            }
+            b.X = cx; b.Y = cy;
         }
 
         private void AddBox(string kind, Windows.Foundation.Point? at)
         {
-            if (_photos.Count == 0) { SetStatus("先打开一张图片"); return; }
-            var (_, _, cw, ch) = SpecOf(kind);
-            RebuildOccupancy();
-            int col, row;
+            if (_photos.Count == 0) return;
+            var (w, h) = BoxSizeOf(kind);
+            double x, y;
             if (at.HasValue)
             {
-                col = (int)Math.Round((at.Value.X - _gridX) / Cell);
-                row = (int)Math.Round((at.Value.Y - _gridY) / Cell);
-                col = Math.Max(0, Math.Min(Math.Max(0, GridCols() - cw), col));
-                row = Math.Max(0, row);
-                if (!FreeAt(col, row, cw, ch))
-                {
-                    var s = FindSlot(cw, ch); col = s.Col; row = s.Row;
-                }
+                x = at.Value.X - w / 2; y = at.Value.Y - h / 2;
             }
-            else { var s = FindSlot(cw, ch); col = s.Col; row = s.Row; }
+            else
+            {
+                var s = FindSlot(kind, _boxes);
+                x = s.X; y = s.Y;
+            }
 
             var label = new TextBlock
             {
                 Text = "", Foreground = new SolidColorBrush(Microsoft.UI.Colors.White),
-                FontSize = 12, VerticalAlignment = VerticalAlignment.Top,
-                HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(4, 2, 0, 0)
+                FontSize = 22, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
+                HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center,
+                TextAlignment = TextAlignment.Center
             };
             var handle = new Border
             {
@@ -614,7 +838,7 @@ namespace TTTTileStudio
             grid.Children.Add(label); grid.Children.Add(handle);
             var visual = new Border
             {
-                Background = new SolidColorBrush(System.Drawing.Color.FromArgb(24, 91, 124, 246).ToWinUi()),
+                Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent),
                 BorderBrush = new SolidColorBrush(Idle.ToWinUi()),
                 BorderThickness = new Thickness(2),
                 CornerRadius = new CornerRadius(4), Child = grid
@@ -622,16 +846,13 @@ namespace TTTTileStudio
 
             var box = new CutBox
             {
-                Kind = kind, CellsW = cw, CellsH = ch,
+                Kind = kind, X = x, Y = y, W = w, H = h,
                 Visual = visual, Label = label
             };
-            PlaceAtGrid(box, col, row);
             _boxes.Add(box);
-            Mark(box);
             _selBox = _boxes.Count - 1;
-            Board.Children.Add(visual);
+            BoardContent.Children.Add(visual);
             Render();
-            SetStatus("已添加" + NameOf(kind) + "磁贴，共 " + _boxes.Count + " 块自动紧贴、不重叠");
         }
 
         private void DeleteSelected()
@@ -639,12 +860,10 @@ namespace TTTTileStudio
             if (_selBox >= 0 && _selBox < _boxes.Count)
             {
                 string nm = NameOf(_boxes[_selBox].Kind);
-                Board.Children.Remove(_boxes[_selBox].Visual);
+                BoardContent.Children.Remove(_boxes[_selBox].Visual);
                 _boxes.RemoveAt(_selBox);
                 _selBox = Math.Min(_selBox, _boxes.Count - 1);
-                RebuildOccupancy();
                 Render();
-                SetStatus("已删除" + nm + "磁贴，剩 " + _boxes.Count + " 块");
                 return;
             }
             if (_selPhoto >= 0 && _selPhoto < _photos.Count)
@@ -655,13 +874,18 @@ namespace TTTTileStudio
         {
             if (idx < 0 || idx >= _photos.Count) return;
             var p = _photos[idx];
-            Board.Children.Remove(p.Visual);
+            BoardContent.Children.Remove(p.Visual);
             p.Visual.RightTapped -= OnPhotoRightTapped;
             p.Bmp.Dispose();
             _photos.RemoveAt(idx);
             _selPhoto = Math.Min(idx, _photos.Count - 1);
+            if (_photos.Count > 0)
+            {
+                _zoomIdx = Math.Max(0, _selPhoto);
+                _zoomValue = _photos[_zoomIdx].Scale;
+                UpdateZoomUi(_zoomValue);
+            }
             Render();
-            SetStatus("已删除一张照片，剩 " + _photos.Count + " 张");
         }
 
         private void OnPhotoRightTapped(object sender, RightTappedRoutedEventArgs e)
@@ -674,6 +898,8 @@ namespace TTTTileStudio
             if (idx < 0) return;
 
             _selPhoto = idx; _selBox = -1;
+            _zoomIdx = idx; _zoomValue = _photos[idx].Scale; UpdateZoomUi(_zoomValue);
+            _photos[idx].Z = ++_zTop;
             Render();
 
             var menu = new MenuFlyout();
@@ -689,15 +915,19 @@ namespace TTTTileStudio
 
         private void OnClearClick(object sender, RoutedEventArgs e)
         {
-            foreach (var b in _boxes) Board.Children.Remove(b.Visual);
-            _boxes.Clear(); _occupied.Clear(); _selBox = -1;
+            foreach (var b in _boxes) BoardContent.Children.Remove(b.Visual);
+            _boxes.Clear(); _selBox = -1;
             Render();
-            SetStatus("磁贴已清空照片保留");
         }
 
         private void OnKeyDown(object sender, KeyRoutedEventArgs e)
         {
             if (e.Key == Windows.System.VirtualKey.Delete) { DeleteSelected(); e.Handled = true; }
+            else if (e.Key == Windows.System.VirtualKey.Escape && _isFullscreen)
+            {
+                SetCutterFullscreen(false);
+                e.Handled = true;
+            }
         }
 
         private void Render()
@@ -708,7 +938,7 @@ namespace TTTTileStudio
                 var p = _photos[i];
                 p.Visual.Width = p.W; p.Visual.Height = p.H;
                 Canvas.SetLeft(p.Visual, p.X); Canvas.SetTop(p.Visual, p.Y);
-                Canvas.SetZIndex(p.Visual, i);
+                Canvas.SetZIndex(p.Visual, p.Z);
                 p.Visual.Opacity = (i == _selPhoto ? 1.0 : 0.96);
             }
             for (int i = 0; i < _boxes.Count; i++)
@@ -716,11 +946,10 @@ namespace TTTTileStudio
                 var b = _boxes[i];
                 b.Visual.Width = b.W; b.Visual.Height = b.H;
                 Canvas.SetLeft(b.Visual, b.X); Canvas.SetTop(b.Visual, b.Y);
-                Canvas.SetZIndex(b.Visual, 100 + i);
+                Canvas.SetZIndex(b.Visual, 10000 + i);
                 b.Visual.BorderBrush = new SolidColorBrush((i == _selBox ? Accent : Idle).ToWinUi());
                 b.Visual.BorderThickness = new Thickness(i == _selBox ? 3 : 2);
-                var (w, h, _, _) = SpecOf(b.Kind);
-                b.Label.Text = (i + 1) + " · " + NameOf(b.Kind) + " " + w + "×" + h;
+                b.Label.Text = (i + 1).ToString();
             }
         }
 
@@ -730,7 +959,7 @@ namespace TTTTileStudio
             if (FindTileButton(e.OriginalSource as DependencyObject) != null) return;
             this.Focus(FocusState.Programmatic);
             var pp = e.GetCurrentPoint(Board);
-            var pt = pp.Position;
+            var pt = ContentPoint(e);
             _last = pt;
 
             if (pp.Properties.IsMiddleButtonPressed)
@@ -743,15 +972,27 @@ namespace TTTTileStudio
                 if (Math.Abs(pt.X - (b.X + b.W)) <= Handle && Math.Abs(pt.Y - (b.Y + b.H)) <= Handle)
                 { _selBox = i; _selPhoto = -1; _mode = "resize"; break; }
                 if (pt.X >= b.X && pt.X <= b.X + b.W && pt.Y >= b.Y && pt.Y <= b.Y + b.H)
-                { _selBox = i; _selPhoto = -1; _mode = "move_box"; break; }
+                {
+                    _selBox = i; _selPhoto = -1; _mode = "move_box";
+                    _grabX = pt.X - b.X; _grabY = pt.Y - b.Y;
+                    break;
+                }
             }
             if (_mode == "pan_all")
             {
-                for (int i = _photos.Count - 1; i >= 0; i--)
+                int hit = -1;
+                for (int i = 0; i < _photos.Count; i++)
                 {
-                    var p = _photos[i];
-                    if (pt.X >= p.X && pt.X <= p.X + p.W && pt.Y >= p.Y && pt.Y <= p.Y + p.H)
-                    { _selPhoto = i; _selBox = -1; _mode = "move_photo"; break; }
+                    var q = _photos[i];
+                    if (pt.X >= q.X && pt.X <= q.X + q.W && pt.Y >= q.Y && pt.Y <= q.Y + q.H)
+                        if (hit < 0 || q.Z > _photos[hit].Z) hit = i;
+                }
+                if (hit >= 0)
+                {
+                    var p = _photos[hit];
+                    _selPhoto = hit; _selBox = -1; _mode = "move_photo";
+                    _zoomIdx = hit; _zoomValue = p.Scale; UpdateZoomUi(_zoomValue);
+                    p.Z = ++_zTop;
                 }
             }
             try { Board.CapturePointer(e.Pointer); } catch { }
@@ -762,7 +1003,7 @@ namespace TTTTileStudio
         private void OnBoardMoved(object sender, PointerRoutedEventArgs e)
         {
             if (_pulling || string.IsNullOrEmpty(_mode) || _photos.Count == 0) return;
-            var pt = e.GetCurrentPoint(Board).Position;
+            var pt = ContentPoint(e);
             double dx = pt.X - _last.X, dy = pt.Y - _last.Y;
             _last = pt;
 
@@ -775,24 +1016,24 @@ namespace TTTTileStudio
             else if (_mode == "move_photo" && _selPhoto >= 0 && _selPhoto < _photos.Count)
             {
                 var p = _photos[_selPhoto]; p.X += dx; p.Y += dy;
+                if (_selPhoto == 0) { _gridX = p.X; _gridY = p.Y; }
             }
             else if (_selBox >= 0 && _selBox < _boxes.Count)
             {
                 var b = _boxes[_selBox];
-                if (_mode == "move_box") { b.X += dx; b.Y += dy; }
+                if (_mode == "move_box")
+                {
+                    var sg = SnapPos(b, OthersOf(_selBox), pt.X - _grabX, pt.Y - _grabY);
+                    b.X = sg.X; b.Y = sg.Y;
+                }
                 else if (_mode == "resize")
                 {
 
                     double w = Math.Max(UnitPixel, b.W + dx);
                     double h = Math.Max(UnitPixel, b.H + dy);
-                    int cw = Math.Max(1, (int)Math.Round((w + MinGap) / Cell));
-                    int ch = Math.Max(1, (int)Math.Round((h + MinGap) / Cell));
-                    string kind = KindForCells(cw, ch);
-                    var (_, _, ncw, nch) = SpecOf(kind);
-                    b.Kind = kind;
-                    b.CellsW = ncw; b.CellsH = nch;
-                    b.W = ncw * UnitPixel + (ncw - 1) * MinGap;
-                    b.H = nch * UnitPixel + (nch - 1) * MinGap;
+                    b.Kind = KindForSize(w, h);
+                    var (nw, nh) = BoxSizeOf(b.Kind);
+                    b.W = nw; b.H = nh;
                 }
             }
             Render();
@@ -809,9 +1050,7 @@ namespace TTTTileStudio
             {
                 if (_selBox >= 0 && _selBox < _boxes.Count)
                 {
-                    var b = _boxes[_selBox];
-                    SnapBoxToGrid(b, _selBox);
-                    SetStatus("磁贴已吸附到网格间距固定最小，不会重叠");
+                    SnapBox(_boxes[_selBox], _selBox);
                 }
             }
             else if (mode == "move_photo") SnapSelectedPhoto();
@@ -839,11 +1078,7 @@ namespace TTTTileStudio
                 double d = Math.Sqrt((p.X - b.X) * (p.X - b.X) + (p.Y - b.Y) * (p.Y - b.Y));
                 if (d < best) { best = d; bx = b.X; by = b.Y; hit = true; }
             }
-            if (hit)
-            {
-                p.X = bx; p.Y = by;
-                SetStatus("已左上角吸附强度 " + (int)strength + "");
-            }
+            if (hit) { p.X = bx; p.Y = by; }
         }
 
         private void OnBoardWheel(object sender, PointerRoutedEventArgs e)
@@ -851,15 +1086,15 @@ namespace TTTTileStudio
             if (_photos.Count == 0) return;
             var pp = e.GetCurrentPoint(Board);
             int delta = pp.Properties.MouseWheelDelta;
-            int idx = _selPhoto >= 0 ? _selPhoto : 0;
+            int idx = ZoomIdx();
             var p = _photos[idx];
             double s = Math.Max(MinScale, Math.Min(MaxScale, p.Scale + (delta > 0 ? 0.02 : -0.02)));
             if (Math.Abs(s - p.Scale) < 0.000001) return;
             p.Scale = s;
+            _zoomIdx = idx;
             _zoomValue = s;
             UpdateZoomUi(s);
             Render();
-            SetStatus("第 " + (idx + 1) + " 张图片缩放 " + Math.Round(s * 100) + "%");
             e.Handled = true;
         }
 
@@ -959,56 +1194,84 @@ namespace TTTTileStudio
         private string ExtOf() { return ".png"; }
         private void SavePic(Bitmap pic, string path) { pic.Save(path, ImageFormat.Png); }
 
-        private List<string> NamesOfBoxes(string dir, int photoIndex)
+        private sealed class ExportGroup
+        {
+            public int PhotoIndex;
+            public string Folder;
+            public string Source;
+            public List<string> Files = new List<string>();
+            public List<string> FullPaths = new List<string>();
+        }
+
+        private static string SafeFileName(string s)
+        {
+            if (string.IsNullOrEmpty(s)) return "";
+            foreach (char c in Path.GetInvalidFileNameChars()) s = s.Replace(c, '_');
+            return s.Trim().TrimEnd('.');
+        }
+
+
+        private string NewPhotoFolder(string dir, int photoIndex, HashSet<string> used)
+        {
+            string stem = "";
+            try { stem = Path.GetFileNameWithoutExtension(_photos[photoIndex].Path ?? ""); } catch { }
+            stem = SafeFileName(stem);
+            if (stem.Length == 0) stem = "图片" + (photoIndex + 1);
+            string name = stem;
+            int n = 2;
+            while (used.Contains(name)
+                   || Directory.Exists(Path.Combine(dir, name))
+                   || File.Exists(Path.Combine(dir, name)))
+            {
+                name = stem + "_" + n;
+                n++;
+            }
+            return name;
+        }
+
+
+        private List<string> NamesOfBoxes()
         {
             var counters = new Dictionary<string, int>();
             var names = new List<string>();
             string ext = ExtOf();
-            string prefix = "照片" + (photoIndex + 1) + "_";
-
-            var existing = new Dictionary<string, int>();
-            try
-            {
-                if (!string.IsNullOrEmpty(dir) && Directory.Exists(dir))
-                {
-                    foreach (var f in Directory.GetFiles(dir, prefix + "*" + ext))
-                    {
-                        string fn = Path.GetFileNameWithoutExtension(f);
-                        string rest = fn.Substring(prefix.Length);
-                        if (rest.Length < 2) continue;
-                        char kind = rest[0];
-                        if (kind != '大' && kind != '宽' && kind != '中' && kind != '小') continue;
-                        string num = rest.Substring(1);
-                        if (int.TryParse(num, out int v) && v > 0)
-                        {
-                            string k = kind.ToString();
-                            if (!existing.TryGetValue(k, out int cur) || v > cur) existing[k] = v;
-                        }
-                    }
-                }
-            }
-            catch { }
-
             foreach (var b in _boxes)
             {
                 string k = CJK(b.Kind);
                 int n = counters.TryGetValue(k, out int v) ? v + 1 : 1;
-                if (existing.TryGetValue(k, out int start) && n == 1) n = start + 1;
                 counters[k] = n;
-                names.Add(prefix + k + n.ToString("000") + ext);
+                names.Add(k + n.ToString("000") + ext);
             }
             return names;
         }
 
-        private List<string> SaveCrops(string dir)
+
+        private List<int> ExportOrder()
+        {
+            var order = new List<int>();
+            for (int i = 0; i < _photos.Count; i++) order.Add(i);
+            order.Sort((a, b) => _photos[b].Z.CompareTo(_photos[a].Z));
+            return order;
+        }
+
+        private List<ExportGroup> SaveCrops(string dir)
         {
             Directory.CreateDirectory(dir);
-            var files = new List<string>();
+            var groups = new List<ExportGroup>();
+            var used = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var order = ExportOrder();
 
-            for (int pi = 0; pi < _photos.Count; pi++)
+            for (int k = 0; k < order.Count; k++)
             {
+                int pi = order[k];
                 var p = _photos[pi];
-                var names = NamesOfBoxes(dir, pi);
+                string folder = NewPhotoFolder(dir, pi, used);
+                used.Add(folder);
+                string sub = Path.Combine(dir, folder);
+                Directory.CreateDirectory(sub);
+
+                var names = NamesOfBoxes();
+                var grp = new ExportGroup { PhotoIndex = k, Folder = folder, Source = p.Path ?? "" };
                 using (var comp = BuildSingleComposite(p, out double minX, out double minY, out double es))
                 {
                     if (comp == null) continue;
@@ -1019,64 +1282,119 @@ namespace TTTTileStudio
                         var rect = RectOf((b.X - minX) * es, (b.Y - minY) * es, b.W * es, b.H * es, comp);
                         using (var pic = ResizeCrop(comp, rect, tw, th))
                         {
-                            string path = Path.Combine(dir, names[i]);
+                            string path = Path.Combine(sub, names[i]);
                             SavePic(pic, path);
-                            files.Add(path);
+                            grp.Files.Add(names[i]);
+                            grp.FullPaths.Add(path);
                         }
                     }
                 }
+                groups.Add(grp);
             }
-            return files;
+            return groups;
+        }
+
+        private static int CountExported(List<ExportGroup> groups)
+        {
+            int n = 0;
+            foreach (var g in groups) n += g.Files.Count;
+            return n;
         }
 
         private void OnFullClick(object sender, RoutedEventArgs e)
         {
-            if (_photos.Count == 0) { SetStatus("先打开图片"); return; }
+            if (_photos.Count == 0) return;
             try
             {
-                string dir = OutputDir();
-                Directory.CreateDirectory(dir);
+                string dir = NewRunDir(OutputRoot());
                 string ext = ExtOf();
-                int baseN = 1;
-                while (File.Exists(Path.Combine(dir, baseN + ".png")) ||
-                       File.Exists(Path.Combine(dir, baseN + ".jpg")) ||
-                       File.Exists(Path.Combine(dir, baseN + ".gif"))) baseN++;
-
+                var used = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
                 int saved = 0;
-                for (int i = 0; i < _photos.Count; i++)
+                var order = ExportOrder();
+                for (int i = 0; i < order.Count; i++)
                 {
-                    var p = _photos[i];
-                    string path = Path.Combine(dir, (baseN + i) + ext);
+                    var p = _photos[order[i]];
+                    string stem = "";
+                    try { stem = Path.GetFileNameWithoutExtension(p.Path ?? ""); } catch { }
+                    stem = SafeFileName(stem);
+                    if (stem.Length == 0) stem = "图片" + (i + 1);
+                    string name = stem;
+                    int n = 2;
+                    while (used.Contains(name) || File.Exists(Path.Combine(dir, name + ext)))
+                    {
+                        name = stem + "_" + n;
+                        n++;
+                    }
+                    used.Add(name);
+                    string path = Path.Combine(dir, name + ext);
                     using (var copy = new Bitmap(p.Bmp))
                         SavePic(copy, path);
                     saved++;
                 }
-                SetStatus("整图已取出 " + saved + " 张照片每张单独导出→ " + dir);
+                SetStatus(dir);
             }
             catch (Exception ex) { SetStatus("整图取出失败：" + ex.Message); }
         }
 
-        private void WriteManifest(string dir)
+        private void OnBlocksClick(object sender, RoutedEventArgs e)
         {
-            var groups = new List<object>();
-            for (int pi = 0; pi < _photos.Count; pi++)
+            if (_photos.Count == 0 || _boxes.Count == 0) return;
+            try
             {
-                var names = NamesOfBoxes(dir, pi);
-                var items = new List<object>();
+                string dir = NewRunDir(OutputRoot());
+                string ext = ExtOf();
                 for (int i = 0; i < _boxes.Count; i++)
+                    Directory.CreateDirectory(Path.Combine(dir, (i + 1).ToString()));
+                var order = ExportOrder();
+                for (int k = 0; k < order.Count; k++)
+                {
+                    var p = _photos[order[k]];
+                    using (var comp = BuildSingleComposite(p, out double minX, out double minY, out double es))
+                    {
+                        if (comp == null) continue;
+                        for (int i = 0; i < _boxes.Count; i++)
+                        {
+                            var b = _boxes[i];
+                            var (tw, th, _, _) = SpecOf(b.Kind);
+                            var rect = RectOf((b.X - minX) * es, (b.Y - minY) * es, b.W * es, b.H * es, comp);
+                            using (var pic = ResizeCrop(comp, rect, tw, th))
+                                SavePic(pic, Path.Combine(dir, (i + 1).ToString(), (k + 1) + ext));
+                        }
+                    }
+                }
+                SetStatus(dir);
+            }
+            catch (Exception ex) { SetStatus("分块取出失败：" + ex.Message); }
+        }
+
+        private void WriteManifest(string dir, List<ExportGroup> groups)
+        {
+            var list = new List<object>();
+            foreach (var g in groups)
+            {
+                var items = new List<object>();
+                for (int i = 0; i < _boxes.Count && i < g.Files.Count; i++)
                 {
                     var b = _boxes[i];
                     var (w, h, _, _) = SpecOf(b.Kind);
                     items.Add(new
                     {
-                        file = names[i],
+                        file = g.Folder + "/" + g.Files[i],
+                        folder = g.Folder,
+                        name = g.Files[i],
                         size = b.Kind, pixels = new[] { w, h },
-                        grid = new[] { b.Col, b.Row }
+                        pos = new[] { (int)Math.Round(b.X - _gridX), (int)Math.Round(b.Y - _gridY) }
                     });
                 }
-                groups.Add(new { photo = pi + 1, source = _photos[pi].Path, items });
+                list.Add(new { photo = g.PhotoIndex + 1, folder = g.Folder, source = g.Source, items });
             }
-            var manifest = new { photos = groups.Count, format = ExtOf(), groups };
+            var manifest = new
+            {
+                photos = list.Count,
+                format = ExtOf(),
+                note = "file 为相对输出目录的路径",
+                groups = list
+            };
             File.WriteAllText(Path.Combine(dir, "切图清单.json"),
                 JsonSerializer.Serialize(manifest, new JsonSerializerOptions { WriteIndented = true }),
                 new System.Text.UTF8Encoding(false));
@@ -1084,39 +1402,39 @@ namespace TTTTileStudio
 
         private void OnExportHereClick(object sender, RoutedEventArgs e)
         {
-            if (_photos.Count == 0 || _boxes.Count == 0) { SetStatus("先打开图片并添加磁贴"); return; }
+            if (_photos.Count == 0 || _boxes.Count == 0) return;
             try
             {
-                string dir = OutputDir();
-                var files = SaveCrops(dir);
-                if (files.Count == 0) { SetStatus("没有可导出的磁贴"); return; }
-                WriteManifest(dir);
-                SetStatus("已导出 " + _photos.Count + " 张照片 × " + _boxes.Count + " 块磁贴 = "
-                          + files.Count + " 张 " + ExtOf().TrimStart('.').ToUpperInvariant()
-                          + " + 切图清单.json 到 " + dir);
+                string dir = NewRunDir(OutputRoot());
+                var groups = SaveCrops(dir);
+                int total = CountExported(groups);
+                if (total == 0) return;
+                WriteManifest(dir, groups);
+                SetStatus(dir);
             }
             catch (Exception ex) { SetStatus("导出失败：" + ex.Message); }
         }
 
         private async void OnExportClick(object sender, RoutedEventArgs e)
         {
-            if (_photos.Count == 0 || _boxes.Count == 0) { SetStatus("先打开图片并添加磁贴"); return; }
-            string dir = await NativePicker.PickFolderAsync();
-            if (string.IsNullOrEmpty(dir)) return;
+            if (_photos.Count == 0 || _boxes.Count == 0) return;
+            string picked = await NativePicker.PickFolderAsync();
+            if (string.IsNullOrEmpty(picked)) return;
             try
             {
-                var files = SaveCrops(dir);
-                WriteManifest(dir);
-                SetStatus("已导出 " + _photos.Count + " 张照片 × " + _boxes.Count + " 块磁贴 = "
-                          + files.Count + " 张 " + ExtOf().TrimStart('.').ToUpperInvariant()
-                          + " + 切图清单.json 到 " + dir);
+                string dir = NewRunDir(picked);
+                var groups = SaveCrops(dir);
+                int total = CountExported(groups);
+                if (total == 0) return;
+                WriteManifest(dir, groups);
+                SetStatus(dir);
             }
             catch (Exception ex) { SetStatus("导出失败：" + ex.Message); }
         }
 
         private void OnOpenDirClick(object sender, RoutedEventArgs e)
         {
-            try { Process.Start(new ProcessStartInfo { FileName = OutputDir(), UseShellExecute = true }); }
+            try { Process.Start(new ProcessStartInfo { FileName = OutputRoot(), UseShellExecute = true }); }
             catch (Exception ex) { SetStatus("打不开目录：" + ex.Message); }
         }
 

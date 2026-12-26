@@ -176,6 +176,7 @@ namespace TTTTileStudio
 
         private static Microsoft.UI.Dispatching.DispatcherQueue _uiDq;
         private static int _lastMenuTick;
+        private static int _lastShowTick;
 
         public static event Action ShowWindow;
         public static event Action<bool> SetAllDynamic;
@@ -277,7 +278,11 @@ namespace TTTTileStudio
                     IntPtr big, small;
                     if (ExtractIconEx(exe, 0, out big, out small, 1) > 0)
                     {
-                        if (big != IntPtr.Zero) return big;
+                        if (big != IntPtr.Zero)
+                        {
+                            if (small != IntPtr.Zero) DestroyIcon(small);
+                            return big;
+                        }
                         if (small != IntPtr.Zero) return small;
                     }
                 }
@@ -349,15 +354,17 @@ namespace TTTTileStudio
                     ShowMenu();
                     return IntPtr.Zero;
                 }
+
                 if (lo == WM_LBUTTONDBLCLK || hi == WM_LBUTTONDBLCLK)
                 {
-                    Fire(ShowWindow);
+                    FireShow();
                     return IntPtr.Zero;
                 }
 
-                if (lo == WM_LBUTTONUP || lo == WM_LBUTTONDOWN || lo == 0x0400  || hi == 0x0400)
+
+                if (lo == WM_LBUTTONUP || lo == 0x0400 || hi == 0x0400)
                 {
-                    Fire(ShowWindow);
+                    FireShow();
                     return IntPtr.Zero;
                 }
             }
@@ -389,6 +396,14 @@ namespace TTTTileStudio
                 return IntPtr.Zero;
             }
             return DefWindowProc(hWnd, msg, wParam, lParam);
+        }
+
+        private static void FireShow()
+        {
+            int tick = Environment.TickCount;
+            if (unchecked(tick - _lastShowTick) < 350) return;
+            _lastShowTick = tick;
+            Fire(ShowWindow);
         }
 
         private static void Fire(Action h)
@@ -441,6 +456,8 @@ namespace TTTTileStudio
                 POINT pt;
                 GetCursorPos(out pt);
                 TrackPopupMenu(menu, TPM_RIGHTBUTTON, pt.X, pt.Y, 0, _trayWnd, IntPtr.Zero);
+
+                PostMessage(_trayWnd, 0, IntPtr.Zero, IntPtr.Zero);
                 DestroyMenu(menu);
             }
             catch { }
@@ -507,6 +524,11 @@ namespace TTTTileStudio
             {
                 if (_added) Shell_NotifyIcon(NIM_DELETE, ref _nid);
                 _added = false;
+                if (_nid.hIcon != IntPtr.Zero)
+                {
+                    DestroyIcon(_nid.hIcon);
+                    _nid.hIcon = IntPtr.Zero;
+                }
                 if (_trayWnd != IntPtr.Zero)
                 {
                     PostMessage(_trayWnd, WM_DESTROY, IntPtr.Zero, IntPtr.Zero);

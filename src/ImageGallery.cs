@@ -8,11 +8,35 @@ namespace TTTTileStudio
 {
     public static class ImageGallery
     {
-        private static readonly string[] Candidates =
+
+        private static readonly string[] Candidates = BuildCandidates();
+
+        private static string[] BuildCandidates()
         {
-            @"C:\Users\Public\TTTTileStudio\gallery",
-            @"C:\ProgramData\TTTTileStudio\gallery"
-        };
+            var list = new List<string>();
+            try
+            {
+                string pub = Environment.GetEnvironmentVariable("PUBLIC");
+                if (!string.IsNullOrWhiteSpace(pub))
+                    list.Add(Path.Combine(pub, "TTTTileStudio", "gallery"));
+            }
+            catch { }
+            try
+            {
+                string common = Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData);
+                if (!string.IsNullOrWhiteSpace(common))
+                    list.Add(Path.Combine(common, "TTTTileStudio", "gallery"));
+            }
+            catch { }
+            try
+            {
+                string local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+                if (!string.IsNullOrWhiteSpace(local))
+                    list.Add(Path.Combine(local, "TTTTileStudio", "gallery"));
+            }
+            catch { }
+            return list.ToArray();
+        }
 
         private static string _dir;
 

@@ -2,17 +2,38 @@ using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Controls.Primitives;
 using Microsoft.UI.Xaml.Media;
+using Microsoft.UI.Xaml.Media.Imaging;
 using Microsoft.UI.Text;
 using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Threading.Tasks;
+using Windows.ApplicationModel.DataTransfer;
+using Windows.Storage;
 
 namespace TTTTileStudio
 {
     public sealed partial class SlidesPage : Page
     {
+        private sealed class StateRef
+        {
+            public int TileId;
+            public string Kind;
+        }
+
+        private static readonly string[] Kinds = { "large", "wide", "medium", "small" };
+
+        private sealed class CardUi
+        {
+            public int TileId;
+            public StateRef Ref;
+            public Grid Slot;
+        }
+
         private bool _loading = true;
+        private readonly Dictionary<int, string> _viewState = new Dictionary<int, string>();
+        private Dictionary<int, string> _actualState = new Dictionary<int, string>();
+        private readonly Dictionary<int, CardUi> _cards = new Dictionary<int, CardUi>();
 
         public SlidesPage()
         {
@@ -22,168 +43,316 @@ namespace TTTTileStudio
 
         private void Init()
         {
-            _loading = true;
+            try { MigrateFolders(); } catch { }
+            var c = SlideEngine.Load();
+            CmbPlayMode.SelectedIndex = string.Equals(c.PlayMode, "rotate", StringComparison.OrdinalIgnoreCase) ? 1 : 0;
+            _actualState = StartTileSizeReader.ReadOurs();
             BuildTileCards();
-            _loading = false;
         }
 
-        /// <summary>拖滑杆的落盘节流：拖动时只更新文字，停手 300ms 才写一次盘。
-        /// 每动一格就写盘 + RefreshRuntime 会把磁盘和引擎刷爆，界面也会卡。</summary>
-//        private void QueueApply()
-//        {
-//            if (_applyTimer == null)
-//            {
-//                _applyTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(300) };
-//                _applyTimer.Tick += delegate
-//                {
-//                    _applyTimer.Stop();
-//                    ApplySlidersToConfig();
-//                };
-//            }
-//            _applyTimer.Stop();
-//            _applyTimer.Start();
-//        }
-
-//        private void RefreshGlobal()
-//        {
-//            var c = SlideEngine.Load();
-//            if (SldBeatMs != null)
-//            {
-//                int beat = SlideEngine.PlayIntervalMs(c, 8);
-//                SldBeatMs.Value = Math.Max(SldBeatMs.Minimum, Math.Min(SldBeatMs.Maximum, beat));
-//                SldBeatSafety.Value = Math.Max(0, Math.Min(100, c.BeatSafety));
-//                SldSettleMs.Value = Math.Max(SldSettleMs.Minimum, Math.Min(SldSettleMs.Maximum, c.StartMenuSettleMs));
-//                SldClearMs.Value = Math.Max(SldClearMs.Minimum, Math.Min(SldClearMs.Maximum, c.ClearPeekDelayMs));
-//                SldFlipGuard.Value = Math.Max(SldFlipGuard.Minimum, Math.Min(SldFlipGuard.Maximum, c.FlipGuardMs));
-//                SldFlipHeal.Value = Math.Max(SldFlipHeal.Minimum, Math.Min(SldFlipHeal.Maximum, c.FlipHealRounds));
-//                SldHealGap.Value = Math.Max(SldHealGap.Minimum, Math.Min(SldHealGap.Maximum, c.FlipHealGapMs));
-//                SldCascade.Value = Math.Max(SldCascade.Minimum, Math.Min(SldCascade.Maximum, c.CascadeGapMs));
-//            }
-//            CmbPlayMode.SelectedIndex = (c.PlayMode == "rotate") ? 1 : 0;
-//            if (CascadeGroup != null)
-//                CascadeGroup.Visibility = c.PlayMode == "rotate" ? Visibility.Visible : Visibility.Collapsed;
-//            RefreshGlobalFolderText(c);
-//            UpdateAllValueLabels();
-//            UpdateBeatSafetyHint(c);
-//            ShowEffectiveInterval(c);
-//        }
-
-//        /// <summary>把滑杆当前值写成文字。拖的时候只调它，不写盘。</summary>
-//        private void UpdateAllValueLabels()
-//        {
-//            if (TxtBeatValue == null || SldBeatMs == null) return;
-//            TxtBeatValue.Text = SecText(SldBeatMs.Value);
-//            TxtSafetyValue.Text = ((int)Math.Round(SldBeatSafety.Value)) + " / 100";
-//            TxtSettleValue.Text = ((int)Math.Round(SldSettleMs.Value)) + " ms";
-//            TxtClearValue.Text = ((int)Math.Round(SldClearMs.Value)) + " ms";
-//            TxtFlipGuardValue.Text = ((int)Math.Round(SldFlipGuard.Value)) + " ms";
-//            TxtFlipHealValue.Text = ((int)Math.Round(SldFlipHeal.Value)) + " 轮";
-//            TxtHealGapValue.Text = ((int)Math.Round(SldHealGap.Value)) + " ms";
-//            TxtCascadeValue.Text = SldCascade.Value <= 0 ? "同时换" : ((int)Math.Round(SldCascade.Value)) + " ms";
-//        }
-
-        private static string SecText(double ms)
+        private void FillPreview(CardUi ui)
         {
-            double s = ms / 1000.0;
-            return (Math.Abs(s - Math.Round(s)) < 0.05)
-                ? ((int)Math.Round(s)) + " 秒"
-                : s.ToString("0.0") + " 秒";
+            if (ui == null) return;
+            var c = SlideEngine.Load();
+            ui.Slot.Children.Clear();
+            ui.Slot.Children.Add(BuildPreview(c, ui.TileId, ui.Ref.Kind, ui.Ref));
         }
 
-        /// <summary>把滑杆读回配置并落盘。滑杆的范围就是合法范围，不需要再校验。</summary>
-//        private void ApplySlidersToConfig()
-//        {
-//            if (SldBeatMs == null) return;
-//            try
-//            {
-//                var c = SlideEngine.Load();
-//                c.BeatMs = (int)Math.Round(SldBeatMs.Value);
-//                c.BeatSafety = (int)Math.Round(SldBeatSafety.Value);
-//                c.StartMenuSettleMs = (int)Math.Round(SldSettleMs.Value);
-//                c.ClearPeekDelayMs = (int)Math.Round(SldClearMs.Value);
-//                c.FlipGuardMs = (int)Math.Round(SldFlipGuard.Value);
-//                c.FlipHealRounds = (int)Math.Round(SldFlipHeal.Value);
-//                c.FlipHealGapMs = (int)Math.Round(SldHealGap.Value);
-//                c.CascadeGapMs = (int)Math.Round(SldCascade.Value);
-//                SlideEngine.Save(c);
-//                SlideEngine.RefreshRuntime();
-//                UpdateAllValueLabels();
-//                UpdateBeatSafetyHint(c);
-//                ShowEffectiveInterval(c);
-//            }
-//            catch (Exception ex) { TxtStatus.Text = "保存失败：" + ex.Message; }
-//        }
-
-//        private void OnBeatSliderChanged(object sender, RangeBaseValueChangedEventArgs e)
-//        {
-//            if (_loading || TxtBeatValue == null) return;
-//            UpdateAllValueLabels();
-//            QueueApply();
-//        }
-
-//        private void OnBeatSafetyChanged(object sender, RangeBaseValueChangedEventArgs e)
-//        {
-//            if (_loading || TxtSafetyValue == null) return;
-//            UpdateAllValueLabels();
-//            QueueApply();
-//        }
-
-//        private void OnSettleSliderChanged(object sender, RangeBaseValueChangedEventArgs e)
-//        {
-//            if (_loading || TxtSettleValue == null) return;
-
-//            UpdateAllValueLabels();
-//            QueueApply();
-//        }
-
-//        private void OnClearSliderChanged(object sender, RangeBaseValueChangedEventArgs e)
-//        {
-//            if (_loading || TxtClearValue == null) return;
-//            UpdateAllValueLabels();
-//            QueueApply();
-//        }
-
-//        private void OnFlipGuardChanged(object sender, RangeBaseValueChangedEventArgs e)
-//        {
-//            if (_loading || TxtFlipGuardValue == null) return;
-//            UpdateAllValueLabels();
-//            QueueApply();
-//        }
-
-//        private void OnFlipHealChanged(object sender, RangeBaseValueChangedEventArgs e)
-//        {
-//            if (_loading || TxtFlipHealValue == null) return;
-//            UpdateAllValueLabels();
-//            QueueApply();
-//        }
-
-//        private void OnHealGapChanged(object sender, RangeBaseValueChangedEventArgs e)
-//        {
-//            if (_loading || TxtHealGapValue == null) return;
-//            UpdateAllValueLabels();
-//            QueueApply();
-//        }
-
-//        private void OnCascadeChanged(object sender, RangeBaseValueChangedEventArgs e)
-//        {
-//            if (_loading || TxtCascadeValue == null) return;
-//            UpdateAllValueLabels();
-//            QueueApply();
-//        }
-
-//        /// <summary>稳度提示：这个档位下渲染余量多少、8 块实际一拍多长。</summary>
-//        private void UpdateBeatSafetyHint(SlideConfig c)
-//        {
-//            if (TxtBeatSafetyHint == null) return;
-//            if (c == null) c = SlideEngine.Load();
-//            int pad = 150 + Math.Max(0, Math.Min(100, c.BeatSafety)) * 25;
-//            TxtBeatSafetyHint.Text = "渲染余量 " + pad + "ms";
-//        }
-
-        private void RefreshGlobalFolderText(SlideConfig c)
+        private void RefreshPreview(int tileId)
         {
-            string folder = c.Folder ?? "";
-            TxtGlobalFolder.Text = string.IsNullOrWhiteSpace(folder) ? "还没选（每块磁贴可单独选）" : folder;
+            CardUi ui;
+            if (_cards.TryGetValue(tileId, out ui)) FillPreview(ui);
+        }
+
+        private void RefreshAllPreviews()
+        {
+            var c = SlideEngine.Load();
+            foreach (var ui in _cards.Values)
+            {
+                ui.Slot.Children.Clear();
+                ui.Slot.Children.Add(BuildPreview(c, ui.TileId, ui.Ref.Kind, ui.Ref));
+            }
+        }
+
+        private static string KindName(string kind)
+        {
+            switch (kind)
+            {
+                case "large": return "大磁贴";
+                case "wide": return "宽磁贴";
+                case "small": return "小磁贴";
+                default: return "中磁贴";
+            }
+        }
+
+        private string ViewKind(int tileId)
+        {
+            if (_viewState.TryGetValue(tileId, out string k) && !string.IsNullOrEmpty(k)) return k;
+            if (_actualState.TryGetValue(tileId, out string a) && !string.IsNullOrEmpty(a)) return a;
+            return "medium";
+        }
+
+        private static void MigrateFolders()
+        {
+            var c = SlideEngine.Load();
+            bool changed = false;
+            var ids = new List<int>();
+            foreach (var t in StudioStore.Load().Tiles) ids.Add(t.Id);
+            if (c.TilePictures != null)
+            {
+                foreach (var key in c.TilePictures.Keys)
+                {
+                    int id;
+                    if (key != null && key.Length > 1 && key[0] == 'T'
+                        && int.TryParse(key.Substring(1), out id) && !ids.Contains(id)) ids.Add(id);
+                }
+            }
+            foreach (int id in ids)
+            {
+                bool hasEntry = c.TilePictures != null && c.TilePictures.TryGetValue("T" + id, out var existing) && existing != null;
+                string folder = SlideEngine.FolderFor(c, id);
+                bool hasFolder = !string.IsNullOrWhiteSpace(folder) && Directory.Exists(folder);
+                if (!hasEntry && !hasFolder) continue;
+                var set = c.PicsOf(id);
+                if (set.Migrate()) changed = true;
+                if (!set.Any && hasFolder)
+                {
+                    var files = SlideEngine.ListImages(folder);
+                    set.Ensure();
+                    foreach (var f in files) if (!set.Medium.Contains(f)) set.Medium.Add(f);
+                    if (set.Medium.Count > 0) changed = true;
+                }
+            }
+            if (!string.IsNullOrWhiteSpace(c.Folder)) { c.Folder = ""; changed = true; }
+            if (c.Folders != null && c.Folders.Count > 0) { c.Folders.Clear(); changed = true; }
+            if (c.PickedFolders != null && c.PickedFolders.Count > 0) { c.PickedFolders.Clear(); changed = true; }
+            if (!changed) return;
+            SlideEngine.Save(c);
+            SlideEngine.RefreshRuntime();
+        }
+
+        private static StateRef RefOf(object sender)
+        {
+            return (sender as FrameworkElement)?.Tag as StateRef;
+        }
+
+        private sealed class FrameFactory : IElementFactory
+        {
+            private readonly StateRef _ref;
+            private readonly bool _wide;
+            private readonly Action<StateRef> _open;
+
+            public FrameFactory(StateRef stateRef, bool wide, Action<StateRef> open)
+            {
+                _ref = stateRef;
+                _wide = wide;
+                _open = open;
+            }
+
+            public UIElement GetElement(ElementFactoryGetArgs args)
+            {
+                string path = args.Data as string ?? "";
+                int w = _wide ? 150 : 88;
+                int h = _wide ? 74 : 88;
+                var img = new Image { Stretch = Stretch.UniformToFill };
+                try
+                {
+                    img.Source = new BitmapImage
+                    {
+                        UriSource = new Uri(path),
+                        DecodePixelWidth = _wide ? 320 : 192,
+                        CreateOptions = BitmapCreateOptions.IgnoreImageCache
+                    };
+                }
+                catch { }
+                var holder = new Border
+                {
+                    Width = w, Height = h,
+                    CornerRadius = new CornerRadius(4),
+                    Background = new SolidColorBrush(Windows.UI.Color.FromArgb(28, 128, 128, 128)),
+                    Child = img
+                };
+                var frame = new Border
+                {
+                    Width = w + 2, Height = h + 2,
+                    CornerRadius = new CornerRadius(5),
+                    BorderBrush = new SolidColorBrush(Windows.UI.Color.FromArgb(70, 128, 128, 128)),
+                    BorderThickness = new Thickness(1),
+                    Child = holder
+                };
+                frame.Tapped += delegate { _open(_ref); };
+                return frame;
+            }
+
+            public void RecycleElement(ElementFactoryRecycleArgs args)
+            {
+                var frame = args.Element as Border;
+                var holder = frame?.Child as Border;
+                var img = holder?.Child as Image;
+                if (img != null) img.Source = null;
+            }
+        }
+
+        private async void OpenStatePicker(StateRef r)
+        {
+            if (r == null) return;
+            await ShowPickerAsync(r.TileId, r.Kind == "wide" ? "wide" : "medium");
+        }
+
+        private Grid BuildPreview(SlideConfig c, int tileId, string kind, StateRef stateRef)
+        {
+            bool wide = kind == "wide";
+            var set = c.PicsOf(tileId);
+            var list = TilePicSet.Filled(wide ? set.Wide : set.Medium);
+            var items = new List<string>();
+            foreach (var p in list)
+                if (File.Exists(p)) items.Add(p);
+
+            var strip = new ScrollViewer
+            {
+                HorizontalScrollBarVisibility = ScrollBarVisibility.Auto,
+                HorizontalScrollMode = ScrollMode.Auto,
+                VerticalScrollBarVisibility = ScrollBarVisibility.Disabled,
+                VerticalScrollMode = ScrollMode.Disabled,
+                VerticalAlignment = VerticalAlignment.Center,
+                HorizontalAlignment = HorizontalAlignment.Stretch,
+                Height = wide ? 108 : 124,
+                Content = new ItemsRepeater
+                {
+                    Margin = new Thickness(0, 0, 0, 14),
+                    Layout = new StackLayout { Orientation = Orientation.Horizontal, Spacing = 8 },
+                    ItemsSource = items,
+                    ItemTemplate = new FrameFactory(stateRef, wide, OpenStatePicker)
+                }
+            };
+
+            var host = new Grid();
+            host.Children.Add(strip);
+            return host;
+        }
+
+        private Border BuildCard(SlideConfig c, TileEntry t)
+        {
+            var card = new Border
+            {
+                Background = new SolidColorBrush(Windows.UI.Color.FromArgb(18, 0, 0, 0)),
+                BorderBrush = new SolidColorBrush(Windows.UI.Color.FromArgb(40, 128, 128, 128)),
+                BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(6),
+                Padding = new Thickness(14),
+                AllowDrop = true,
+                Tag = t.Id
+            };
+            card.DragOver += OnFolderDragOver;
+            card.Drop += OnFolderDrop;
+
+            string kind = ViewKind(t.Id);
+            var stateRef = new StateRef { TileId = t.Id, Kind = kind };
+
+            var grid = new Grid { ColumnSpacing = 14 };
+            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(272) });
+            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+
+            var left = new StackPanel { Spacing = 8, VerticalAlignment = VerticalAlignment.Center };
+
+            var head = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10 };
+            head.Children.Add(new Image
+            {
+                Width = 32, Height = 32,
+                Source = TilesPage.ThumbFor(t),
+                VerticalAlignment = VerticalAlignment.Center
+            });
+            head.Children.Add(new TextBlock
+            {
+                Text = StudioStore.ShowName(t),
+                FontSize = 14, FontWeight = FontWeights.SemiBold,
+                VerticalAlignment = VerticalAlignment.Center
+            });
+            left.Children.Add(head);
+
+            var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
+            var state = new ComboBox
+            {
+                Width = 128, FontSize = 12,
+                VerticalAlignment = VerticalAlignment.Center,
+                Tag = stateRef
+            };
+            int sel = 0;
+            for (int i = 0; i < Kinds.Length; i++)
+            {
+                state.Items.Add(new ComboBoxItem { Content = KindName(Kinds[i]), Tag = Kinds[i] });
+                if (Kinds[i] == kind) sel = i;
+            }
+            state.SelectedIndex = sel;
+            state.SelectionChanged += OnStateChanged;
+            row.Children.Add(state);
+
+            var push = new ToggleSwitch
+            {
+                IsOn = SlideEngine.PushOn(c, t.Id),
+                OnContent = "推图", OffContent = "",
+                MinWidth = 0, VerticalAlignment = VerticalAlignment.Center
+            };
+            int tileId = t.Id;
+            push.Toggled += (s, e) =>
+            {
+                if (_loading) return;
+                SlideEngine.SetPush(tileId, push.IsOn);
+                TxtStatus.Text = StudioStore.NameOf(tileId) + (push.IsOn ? " 已开始推图" : " 已停止推图");
+            };
+            row.Children.Add(push);
+            left.Children.Add(row);
+
+            var btns = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
+            var pickBtn = new Button { Content = "选图", FontSize = 12, Tag = stateRef };
+            pickBtn.Click += OnPickPics;
+            var folderBtn = new Button { Content = "选文件夹", FontSize = 12, Tag = stateRef };
+            folderBtn.Click += OnPickFolder;
+            btns.Children.Add(pickBtn);
+            btns.Children.Add(folderBtn);
+            left.Children.Add(btns);
+
+            Grid.SetColumn(left, 0);
+            grid.Children.Add(left);
+
+            var slot = new Grid { VerticalAlignment = VerticalAlignment.Stretch };
+            slot.Children.Add(BuildPreview(c, t.Id, kind, stateRef));
+            Grid.SetColumn(slot, 1);
+            grid.Children.Add(slot);
+            _cards[t.Id] = new CardUi { TileId = t.Id, Ref = stateRef, Slot = slot };
+
+            card.Child = grid;
+            return card;
+        }
+
+        private void BuildTileCards()
+        {
+            _loading = true;
+            try
+            {
+                TileCards.Children.Clear();
+                _cards.Clear();
+                var c = SlideEngine.Load();
+                var studio = StudioStore.Load();
+                foreach (var t in studio.Tiles)
+                    TileCards.Children.Add(BuildCard(c, t));
+            }
+            catch { }
+            finally { _loading = false; }
+        }
+
+        private void OnStateChanged(object sender, SelectionChangedEventArgs e)
+        {
+            if (_loading) return;
+            var cb = sender as ComboBox;
+            var r = cb?.Tag as StateRef;
+            var it = cb?.SelectedItem as ComboBoxItem;
+            if (r == null || it == null) return;
+            string k = it.Tag as string;
+            if (string.IsNullOrEmpty(k)) return;
+            _viewState[r.TileId] = k;
+            r.Kind = k;
+            RefreshPreview(r.TileId);
         }
 
         private async void OnPickGlobalFolder(object sender, RoutedEventArgs e)
@@ -192,198 +361,126 @@ namespace TTTTileStudio
             {
                 string picked = await NativePicker.PickFolderAsync();
                 if (string.IsNullOrWhiteSpace(picked)) return;
-
-                string imported = await RunImport(() => ImageGallery.ImportFolder(picked));
-                var c = SlideEngine.Load();
-                SlideEngine.SetFolder(c, 0, imported);
-                if (c.Folders != null) c.Folders.Clear();
-                SlideEngine.Save(c);
-                SlideEngine.RefreshRuntime();
-                RefreshGlobalFolderText(c);
-                BuildTileCards();
-                TxtStatus.Text = "所有磁贴现在都用这个文件夹（已清掉每块单独选的文件夹）。"
-                    + (imported != picked ? " 图片已导入 C 盘图库。" : "");
+                await ApplyGlobalFolder(picked);
             }
             catch (Exception ex) { TxtStatus.Text = "导入文件夹失败：" + ex.Message; }
         }
 
-        private async System.Threading.Tasks.Task<string> RunImport(System.Func<string> f)
+        private async Task ApplyGlobalFolder(string picked)
         {
-            return await System.Threading.Tasks.Task.Run(f);
+            string imported = await RunImport(() => ImageGallery.ImportFolder(picked));
+            var files = SlideEngine.ListImages(imported);
+            if (files.Count == 0)
+            {
+                TxtStatus.Text = "这个文件夹里没有图片";
+                return;
+            }
+            var c = SlideEngine.Load();
+            int n = 0;
+            foreach (var t in StudioStore.Load().Tiles)
+            {
+                if (c.HasPics(t.Id)) continue;
+                var set = c.PicsOf(t.Id);
+                set.Ensure();
+                foreach (var f in files) if (!set.Medium.Contains(f)) set.Medium.Add(f);
+                n++;
+            }
+            if (n == 0)
+            {
+                TxtStatus.Text = "每块磁贴都已有图";
+                return;
+            }
+            SlideEngine.Save(c);
+            SlideEngine.RefreshRuntime();
+            RefreshAllPreviews();
+            TxtStatus.Text = "已给 " + n + " 块磁贴加入 " + files.Count + " 张";
         }
 
-        /// <summary>引擎按真实可播块数排拍，界面也按同一个数显示，块数涨到几十块时数字才不会骗人。</summary>
-        private static int PlayableTileCount()
+        private async Task ApplyTileFolder(int id, string kind, string picked)
         {
+            string imported = await RunImport(() => ImageGallery.ImportFolder(picked));
+            var files = SlideEngine.ListImages(imported);
+            if (files.Count == 0)
+            {
+                TxtStatus.Text = "这个文件夹里没有图片";
+                return;
+            }
+            var c = SlideEngine.Load();
+            var set = c.PicsOf(id);
+            set.Ensure();
+            var list = kind == "wide" ? set.Wide : set.Medium;
+            foreach (var f in files) if (!list.Contains(f)) list.Add(f);
+            SlideEngine.Save(c);
+            SlideEngine.RefreshRuntime();
+            RefreshPreview(id);
+            TxtStatus.Text = StudioStore.NameOf(id) + " 已加入 " + files.Count + " 张";
+        }
+
+        private void OnFolderDragOver(object sender, DragEventArgs e)
+        {
+            e.AcceptedOperation = e.DataView.Contains(StandardDataFormats.StorageItems)
+                ? DataPackageOperation.Copy : DataPackageOperation.None;
+            e.Handled = true;
+        }
+
+        private async void OnFolderDrop(object sender, DragEventArgs e)
+        {
+            e.Handled = true;
             try
             {
-                var c = SlideEngine.Load();
-                int n = 0;
-                foreach (var t in StudioStore.Load().Tiles)
-                    if (SlideEngine.DynamicOn(c, t.Id) && SlideEngine.PushOn(c, t.Id)) n++;
-                return n;
+                if (!e.DataView.Contains(StandardDataFormats.StorageItems)) return;
+                var items = await e.DataView.GetStorageItemsAsync();
+                string picked = null;
+                foreach (var it in items)
+                {
+                    if (it is StorageFolder sf) { picked = sf.Path; break; }
+                    if (it is StorageFile f && Directory.Exists(f.Path)) { picked = f.Path; break; }
+                }
+                if (string.IsNullOrWhiteSpace(picked)) return;
+                if (sender is FrameworkElement fe && fe.Tag is int id) await ApplyTileFolder(id, ViewKind(id), picked);
+                else await ApplyGlobalFolder(picked);
             }
-            catch { return 0; }
+            catch (Exception ex) { TxtStatus.Text = "导入文件夹失败：" + ex.Message; }
         }
 
-        /// <summary>把「实际一拍」算给用户看：和引擎排节拍用的是同一个函数（RealBeatMs），
-        /// 所以这里显示多少，磁贴就真的多少毫秒换一次。</summary>
-//        private void ShowEffectiveInterval(SlideConfig c)
-//        {
-//            try
-//            {
-//                if (c == null) c = SlideEngine.Load();
-//                int count = PlayableTileCount();
-//                int real = SlideEngine.RealBeatMs(c, count);
-//                if (TxtBeatLimit != null) TxtBeatLimit.Text = "实际 " + SecText(real) + "（" + count + " 块）";
-//                if (TxtPlayModeHint != null) TxtPlayModeHint.Text = "";
-//            }
-//            catch { }
-//        }
-
-//        /// <summary>显眼的那个保存按钮：滑杆本来已经即时生效，这里整份确认一次并报出结果。</summary>
-//        private void OnSaveGlobal(object sender, RoutedEventArgs e)
-//        {
-//            if (_applyTimer != null) _applyTimer.Stop();
-//            ApplySlidersToConfig();
-//            var c = SlideEngine.Load();
-//            int count = PlayableTileCount();
-//            if (GlobalStatus != null)
-//                GlobalStatus.Text = "已保存并生效："
-//                    + (c.PlayMode == "rotate" ? "轮播" : "同步") + " · flip 翻转 · 一拍 "
-//                    + SecText(SlideEngine.RealBeatMs(c, count)) + "（" + count + " 块）。下一拍就按这个走。";
-//        }
+        private async Task<string> RunImport(Func<string> f)
+        {
+            return await Task.Run(f);
+        }
 
         private void OnStartClick(object sender, RoutedEventArgs e)
         {
-            // 幂等：已经在跑就别重来，避免快速连点把状态机搅乱。
             if (SlideEngine.IsRunning)
             {
-                TxtStatus.Text = "已经在播放中。";
+                TxtStatus.Text = "已在播放中";
                 return;
             }
             var c = SlideEngine.Load();
             c.Unit = "sec";
-            // Enabled=true 和写盘交给 Start 内部统一做（一处真值），这里不再自己 Save：
-
             SlideEngine.Start(c);
-            TxtStatus.Text = "已开始播放：" + (SlideEngine.LastNote ?? "打开开始菜单看效果");
+            TxtStatus.Text = "已开始播放" + (string.IsNullOrEmpty(SlideEngine.LastNote) ? "" : "：" + SlideEngine.LastNote);
         }
 
         private void OnStopClick(object sender, RoutedEventArgs e)
         {
             SlideEngine.Stop();
-            TxtStatus.Text = "已停止。";
+            TxtStatus.Text = "已停止";
         }
-
 
         private void OnNextClick(object sender, RoutedEventArgs e)
         {
-
             SlideEngine.Next();
-            TxtStatus.Text = "已推下一张（同步对齐到这一拍）。";
+            TxtStatus.Text = "已推下一张";
         }
 
         private void OnReloadClick(object sender, RoutedEventArgs e)
         {
-
             SlideEngine.Reload();
-            TxtStatus.Text = "已清干净所有磁贴的推送，下一拍重新换图。";
+            TxtStatus.Text = "已清空推送，下一拍重新换图";
         }
 
-        private void BuildTileCards()
-        {
-            TileCards.Children.Clear();
-            var c = SlideEngine.Load();
-            var studio = StudioStore.Load();
-            foreach (var t in studio.Tiles)
-            {
-                var card = new Border
-                {
-                    Background = new Microsoft.UI.Xaml.Media.SolidColorBrush(
-                        Windows.UI.Color.FromArgb(18, 0, 0, 0)),
-                    BorderBrush = new Microsoft.UI.Xaml.Media.SolidColorBrush(
-                        Windows.UI.Color.FromArgb(40, 128, 128, 128)),
-                    BorderThickness = new Thickness(1),
-                    CornerRadius = new Microsoft.UI.Xaml.CornerRadius(6),
-                    Padding = new Thickness(14)
-                };
-
-                var root = new StackPanel { Spacing = 8 };
-
-                var head = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10 };
-                var thumb = new Image
-                {
-                    Width = 32, Height = 32,
-                    Source = TilesPage.ThumbFor(t),
-                    VerticalAlignment = VerticalAlignment.Center
-                };
-                head.Children.Add(thumb);
-                var title = new TextBlock
-                {
-                    Text = StudioStore.ShowName(t),
-                    FontSize = 14, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
-                    VerticalAlignment = VerticalAlignment.Center
-                };
-                head.Children.Add(title);
-                root.Children.Add(head);
-
-                var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 14 };
-
-                var dyn = new ToggleSwitch
-                {
-                    Header = "推图",
-                    IsOn = SlideEngine.PushOn(c, t.Id),
-                    OnContent = "推图", OffContent = ""
-                };
-                int tileId = t.Id;
-                dyn.Toggled += (s, e) =>
-                {
-                    if (_loading) return;
-                    SlideEngine.SetPush(tileId, dyn.IsOn);
-                    TxtStatus.Text = StudioStore.NameOf(tileId)
-                        + (dyn.IsOn ? " 已开始推图。" : " 已停止推图（磁贴仍是动态）。");
-                };
-                row.Children.Add(dyn);
-
-                string folder = SlideEngine.FolderFor(c, t.Id);
-                bool hasPics = c.HasPics(t.Id);
-                var picSet = c.PicsOf(t.Id);
-                string picSummary = hasPics
-                    ? "大 " + picSet.Large.Count + " · 宽 " + picSet.Wide.Count
-                      + " · 中 " + picSet.Medium.Count + " · 小 " + picSet.Small.Count + " 张"
-                    : (string.IsNullOrWhiteSpace(folder) ? "还没选图" : folder);
-
-                var picBox = new TextBlock
-                {
-                    Text = picSummary,
-                    FontSize = 12, Opacity = 0.7, TextWrapping = TextWrapping.Wrap,
-                    Tag = t.Id
-                };
-                var picBtn = new Button { Content = "选图", Tag = t.Id, FontSize = 12 };
-                picBtn.Click += OnPickPics;
-
-                var folderBtn = new Button { Content = "选文件夹", Tag = t.Id, FontSize = 12, Opacity = 0.65 };
-                folderBtn.Click += OnPickFolder;
-
-                var picRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10 };
-                picRow.Children.Add(picBtn);
-                picRow.Children.Add(folderBtn);
-                picRow.Children.Add(picBox);
-
-                root.Children.Add(row);
-                root.Children.Add(picRow);
-                card.Child = root;
-                TileCards.Children.Add(card);
-            }
-        }
-
-        /// <summary>「播放编排」下拉**选完立即生效**：写 PlayMode → 重建列表 → 让常驻引擎
-        /// 下一拍就按新编排走。以前只能靠页面底部「保存」，只改下拉不点保存会完全不生效，
-        /// 表现就是「选轮播也是同步、选同步也是同步」。</summary>
         private void OnPlayModeChanged(object sender, SelectionChangedEventArgs e)
         {
-            // 控件初始化阶段（还没加载完配置）触发时不要写盘，否则会把配置覆盖成默认值。
             if (_loading) return;
             try
             {
@@ -402,22 +499,18 @@ namespace TTTTileStudio
             }
         }
 
-//        private void UpdatePlayModeHint(string mode)
-//        {
-//            bool rotate = string.Equals(mode, "rotate", StringComparison.OrdinalIgnoreCase);
-//            string text = rotate ? "轮播（每块按组内序号错开一张）" : "同步（全屏同一张）";
-//            if (TxtPlayModeHint != null) TxtPlayModeHint.Text = "已立即生效";
-//            if (CascadeGroup != null)
-//                CascadeGroup.Visibility = rotate ? Visibility.Visible : Visibility.Collapsed;
-//            TxtStatus.Text = "播放编排已切为：" + text + "，已立即生效。";
-//            ShowEffectiveInterval(SlideEngine.Load());
-//        }
-
         private async void OnPickPics(object sender, RoutedEventArgs e)
         {
-            if ((sender as Button)?.Tag is not int id) return;
+            var r = RefOf(sender);
+            if (r == null) return;
+            await ShowPickerAsync(r.TileId, r.Kind == "wide" ? "wide" : "medium");
+        }
+
+        private async Task ShowPickerAsync(int id, string size)
+        {
             var c = SlideEngine.Load();
             var set = c.PicsOf(id);
+            set.Ensure();
             string name = null;
             try
             {
@@ -426,42 +519,32 @@ namespace TTTTileStudio
             }
             catch { }
 
-            var dlg = new PicPickerDialog(id, set, name) { XamlRoot = XamlRoot };
+            var dlg = new PicPickerDialog(id, set, name, size) { XamlRoot = XamlRoot };
             await dlg.ShowAsync();
-            if (!dlg.Saved)
-            {
-                BuildTileCards();
-                return;
-            }
+            if (!dlg.Saved) return;
 
             try
             {
-                await System.Threading.Tasks.Task.Run(() => ImageGallery.ImportPicSet(set));
+                await Task.Run(() => ImageGallery.ImportPicSet(set));
                 c = SlideEngine.Load();
                 c.TilePictures["T" + id] = set;
                 SlideEngine.Save(c);
                 SlideEngine.RefreshRuntime();
-                BuildTileCards();
-                TxtStatus.Text = StudioStore.NameOf(id) + " 已选图：" + dlg.Summary() + "（已导入 C 盘图库）。开始播放后按这个顺序换。";
+                RefreshPreview(id);
+                TxtStatus.Text = StudioStore.NameOf(id) + " 已选图：" + dlg.Summary();
             }
             catch (Exception ex) { TxtStatus.Text = "导入选图失败：" + ex.Message; }
         }
 
         private async void OnPickFolder(object sender, RoutedEventArgs e)
         {
-            if ((sender as Button)?.Tag is not int id) return;
+            var r = RefOf(sender);
+            if (r == null) return;
             try
             {
                 string picked = await NativePicker.PickFolderAsync();
                 if (string.IsNullOrWhiteSpace(picked)) return;
-                string imported = await RunImport(() => ImageGallery.ImportFolder(picked));
-                var c = SlideEngine.Load();
-                SlideEngine.SetFolder(c, id, imported);
-                SlideEngine.Save(c);
-                SlideEngine.RefreshRuntime();
-                BuildTileCards();
-                TxtStatus.Text = StudioStore.NameOf(id) + " 图片文件夹已更新"
-                    + (imported != picked ? "，图片已导入 C 盘图库" : "") + "（有手动选图时以选图为准）。";
+                await ApplyTileFolder(r.TileId, r.Kind, picked);
             }
             catch (Exception ex) { TxtStatus.Text = "导入文件夹失败：" + ex.Message; }
         }
