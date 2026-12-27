@@ -2,6 +2,7 @@
 
 Windows 开始菜单磁贴美化工具，必须配合 [ExplorerPatcher](https://github.com/valinet/ExplorerPatcher) 使用。
 
+![TTTTile Studio 磁贴效果](https://github.com/user-attachments/assets/57dfa419-7075-4886-9275-e5bd5be9cce3)
 
 ## 功能
 
