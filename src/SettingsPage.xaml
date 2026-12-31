@@ -5,12 +5,9 @@
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     xmlns:local="using:TTTTileStudio"
     Background="{ThemeResource ApplicationPageBackgroundThemeBrush}">
-
     <ScrollViewer HorizontalScrollBarVisibility="Disabled">
         <StackPanel Padding="40,30,40,50" Spacing="22" HorizontalAlignment="Stretch">
-
             <TextBlock Text="设置" FontSize="30" FontWeight="SemiBold" />
-
             <Border Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
                     BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
                     BorderThickness="1" CornerRadius="8" Padding="20">
@@ -38,30 +35,43 @@
                     <TextBlock x:Name="TxtIdentityStatus" Text="" FontSize="12" Opacity="0.8" TextWrapping="Wrap" />
                 </StackPanel>
             </Border>
-
             <Border Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
                     BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
                     BorderThickness="1" CornerRadius="8" Padding="20">
                 <StackPanel Spacing="10">
                     <TextBlock Text="显示" FontSize="16" FontWeight="SemiBold" />
                     <StackPanel Orientation="Horizontal" Spacing="10">
+                        <TextBlock Text="磁贴排序" Width="66" VerticalAlignment="Center" FontSize="13" />
+                        <ComboBox x:Name="CmbTileSort" Width="180" SelectionChanged="OnTileSortChanged">
+                            <ComboBoxItem Content="时间顺序" Tag="time" />
+                            <ComboBoxItem Content="磁贴顺序" Tag="number" />
+                        </ComboBox>
+                    </StackPanel>
+                    <StackPanel Orientation="Horizontal" Spacing="10">
                         <TextBlock Text="样式" Width="66" VerticalAlignment="Center" FontSize="13" />
                         <ComboBox x:Name="CmbTheme" Width="180" SelectedIndex="0"
                                   SelectionChanged="OnThemeChanged">
                             <ComboBoxItem Content="跟随系统" Tag="default" />
                             <ComboBoxItem Content="浅色" Tag="light" />
+                            <ComboBoxItem Content="浅米色" Tag="light2" />
                             <ComboBoxItem Content="深色" Tag="dark" />
                         </ComboBox>
                     </StackPanel>
-                    <TextBlock x:Name="TxtStatus" Text="" FontSize="12" Opacity="0.8" TextWrapping="Wrap" />
                 </StackPanel>
             </Border>
-
             <Border Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
                     BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
                     BorderThickness="1" CornerRadius="8" Padding="20">
                 <StackPanel Spacing="10">
                     <TextBlock Text="运行方式" FontSize="16" FontWeight="SemiBold" />
+                    <StackPanel Orientation="Horizontal" Spacing="10">
+                        <TextBlock Text="关闭窗口时" Width="72" VerticalAlignment="Center" FontSize="13" />
+                        <ComboBox x:Name="CmbCloseAction" Width="340" SelectionChanged="OnCloseActionChanged">
+                            <ComboBoxItem Content="每次询问" Tag="ask" />
+                            <ComboBoxItem Content="最小化到托盘，继续播放" Tag="tray" />
+                            <ComboBoxItem Content="退出程序" Tag="exit" />
+                        </ComboBox>
+                    </StackPanel>
                     <Button x:Name="BtnBgToggle" Content="安装后台" Click="OnToggleBackgroundClick" />
                     <CheckBox x:Name="ChkKeepAlive" Content="后台保活"
                               Click="OnKeepAliveChanged" />
@@ -69,7 +79,27 @@
                                FontSize="12" Opacity="0.72" TextWrapping="Wrap" />
                 </StackPanel>
             </Border>
-
+            <Border Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                    BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                    BorderThickness="1" CornerRadius="8" Padding="20">
+                <StackPanel Spacing="10">
+                    <TextBlock Text="日志" FontSize="16" FontWeight="SemiBold" />
+                    <StackPanel Orientation="Horizontal" Spacing="10">
+                        <TextBlock Text="写入级别" Width="72" VerticalAlignment="Center" FontSize="13" />
+                        <ComboBox x:Name="CmbLogLevel" Width="200" SelectionChanged="OnLogLevelChanged">
+                            <ComboBoxItem Content="关闭" Tag="off" />
+                            <ComboBoxItem Content="仅错误" Tag="error" />
+                            <ComboBoxItem Content="基础" Tag="basic" />
+                            <ComboBoxItem Content="调试" Tag="debug" />
+                        </ComboBox>
+                    </StackPanel>
+                    <TextBlock x:Name="TxtLogStatus" Text="" FontSize="12" Opacity="0.72" TextWrapping="Wrap" />
+                    <StackPanel Orientation="Horizontal" Spacing="10">
+                        <Button Content="打开日志文件夹" Click="OnOpenLogDirClick" />
+                        <TextBlock x:Name="TxtLogDir" Text="" VerticalAlignment="Center" FontSize="12" Opacity="0.72" TextWrapping="Wrap" />
+                    </StackPanel>
+                </StackPanel>
+            </Border>
             <Border Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
                     BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
                     BorderThickness="1" CornerRadius="8" Padding="20">
@@ -84,19 +114,26 @@
                     <TextBlock x:Name="TxtUninstall" Text="" FontSize="12" Opacity="0.8" TextWrapping="Wrap" />
                 </StackPanel>
             </Border>
-
             <Border Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
                     BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
                     BorderThickness="1" CornerRadius="8" Padding="20">
                 <StackPanel Spacing="10">
                     <TextBlock Text="关于" FontSize="16" FontWeight="SemiBold" />
                     <TextBlock x:Name="TxtAbout" Text="" Opacity="0.72" FontSize="13" TextWrapping="Wrap" />
+                    <TextBlock Text="安装证书（磁贴包需要）" FontSize="13" FontWeight="SemiBold" />
+                    <TextBlock x:Name="TxtCertState" Text="正在检查证书…" FontSize="12" Opacity="0.85" TextWrapping="Wrap" />
+                    <StackPanel Orientation="Horizontal" Spacing="10">
+                        <Button x:Name="BtnInstallCert" Content="安装证书" Click="OnInstallCertClick" />
+                        <Button x:Name="BtnViewCert" Content="查看证书" Click="OnViewCertClick" />
+                        <Button x:Name="BtnResetCert" Content="重置证书" Click="OnResetCertClick" />
+                        <Button x:Name="BtnRefreshCert" Content="刷新状态" Click="OnRefreshCertClick" />
+                    </StackPanel>
+                    <TextBlock x:Name="TxtCertStatus" Text="" FontSize="12" Opacity="0.72" TextWrapping="Wrap" />
                     <StackPanel Orientation="Horizontal" Spacing="10">
                         <Button Content="打开数据目录" Click="OnOpenDataDirClick" />
                     </StackPanel>
                 </StackPanel>
             </Border>
-
         </StackPanel>
     </ScrollViewer>
 </Page>

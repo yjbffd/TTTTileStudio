@@ -2,7 +2,6 @@ using Microsoft.Win32;
 using System;
 using System.Collections.Generic;
 using System.Text;
-
 namespace TTTTileStudio
 {
     public sealed class StartTileSize
@@ -12,7 +11,6 @@ namespace TTTTileStudio
         public int HeightCells { get; set; }
         public string Kind { get; set; }
     }
-
     public static class StartTileSizeReader
     {
         private const string Root = @"Software\Microsoft\Windows\CurrentVersion\CloudStore\Store\Cache\DefaultAccount";
@@ -20,7 +18,6 @@ namespace TTTTileStudio
         private static readonly object _lock = new object();
         private static Dictionary<int, string> _cache;
         private static DateTime _cacheAt = DateTime.MinValue;
-
         public static string KindOf(int w, int h)
         {
             if (w <= 0 && h <= 0) return "";
@@ -32,7 +29,6 @@ namespace TTTTileStudio
             if (w <= 2 && h <= 2) return "medium";
             return "large";
         }
-
         public static List<StartTileSize> Read()
         {
             var list = new List<StartTileSize>();
@@ -62,7 +58,6 @@ namespace TTTTileStudio
             catch { }
             return list;
         }
-
         private static void Parse(byte[] data, List<StartTileSize> list)
         {
             int n = data.Length;
@@ -74,8 +69,8 @@ namespace TTTTileStudio
                 int j = i + 4;
                 while (j + 1 < n)
                 {
-                    int ch = data[j] | (data[j + 1] << 8);
-                    if (ch < 0x20 || ch >= 0x7F) break;
+                int ch = data[j] | (data[j + 1] << 8);
+                if (ch < 0x20 || ch >= 0x7F || ch == 0x14CA || ch == 0x1ECA) break;
                     j += 2;
                 }
                 if (j <= i + 4) continue;
@@ -107,7 +102,6 @@ namespace TTTTileStudio
                 i = j - 2;
             }
         }
-
         private static void Pair(byte[] d, int basePos, int rel, out int a, out int b)
         {
             a = 0; b = 0;
@@ -125,7 +119,6 @@ namespace TTTTileStudio
                 b = d[p + 1];
             }
         }
-
         public static Dictionary<int, string> ReadOurs()
         {
             var map = new Dictionary<int, string>();
@@ -149,9 +142,9 @@ namespace TTTTileStudio
             catch { }
             return map;
         }
-
-        public static string KindFor(int tileId)
+        public static bool TryKindFor(int tileId, out string kind)
         {
+            kind = "";
             try
             {
                 lock (_lock)
@@ -163,11 +156,20 @@ namespace TTTTileStudio
                         _cacheAt = now;
                     }
                     string k;
-                    if (_cache.TryGetValue(tileId, out k) && !string.IsNullOrEmpty(k)) return k;
+                    if (_cache.TryGetValue(tileId, out k) && !string.IsNullOrEmpty(k))
+                    {
+                        kind = k;
+                        return true;
+                    }
                 }
             }
             catch { }
-            return "medium";
+            return false;
+        }
+        public static string KindFor(int tileId)
+        {
+            string k;
+            return TryKindFor(tileId, out k) ? k : "medium";
         }
     }
 }

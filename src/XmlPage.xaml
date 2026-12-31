@@ -5,13 +5,9 @@
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     xmlns:local="using:TTTTileStudio"
     Background="{ThemeResource ApplicationPageBackgroundThemeBrush}">
-
     <ScrollViewer>
         <StackPanel Padding="40,30,40,50" Spacing="20" HorizontalAlignment="Stretch" MaxWidth="1600">
-
             <TextBlock Text="自定义内容" FontSize="30" FontWeight="SemiBold" />
-
-            
             <Border Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
                     BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
                     BorderThickness="1" CornerRadius="8" Padding="16"
@@ -32,10 +28,7 @@
                     <TextBlock x:Name="TxtStatus" Text="" FontSize="12" Opacity="0.8" TextWrapping="Wrap" />
                 </StackPanel>
             </Border>
-
             <Pivot x:Name="PivotRoot" SelectionChanged="OnPivotChanged">
-
-                
                 <PivotItem Header="编辑内容">
                     <StackPanel Spacing="14" Padding="0,10,0,0">
                         <Border Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
@@ -98,8 +91,6 @@
                         </Border>
                     </StackPanel>
                 </PivotItem>
-
-                
                 <PivotItem Header="编辑Xml">
                     <StackPanel Spacing="10" Padding="0,10,0,0"
                                 MaxWidth="1200" HorizontalAlignment="Left">
@@ -120,7 +111,6 @@
                     </StackPanel>
                 </PivotItem>
             </Pivot>
-
         </StackPanel>
     </ScrollViewer>
 </Page>

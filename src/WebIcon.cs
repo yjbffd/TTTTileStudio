@@ -5,14 +5,12 @@ using System.Net.Http;
 using System.Text;
 using System.Text.RegularExpressions;
 using System.Threading.Tasks;
-
 namespace TTTTileStudio
 {
     public static class WebIcon
     {
         private static readonly HttpClient Http = CreateClient();
         private static readonly TimeSpan CacheLife = TimeSpan.FromDays(7);
-
         private static HttpClient CreateClient()
         {
             var h = new HttpClientHandler
@@ -30,7 +28,6 @@ namespace TTTTileStudio
             c.DefaultRequestHeaders.TryAddWithoutValidation("Accept-Language", "zh-CN,zh;q=0.9,en;q=0.8");
             return c;
         }
-
         public static string CacheDir
         {
             get
@@ -40,7 +37,6 @@ namespace TTTTileStudio
                 return d;
             }
         }
-
         public static string UrlOf(string command)
         {
             string s = (command ?? "").Trim();
@@ -51,7 +47,6 @@ namespace TTTTileStudio
             if (scheme != "http" && scheme != "https") return "";
             return s;
         }
-
         public static string HostOf(string url)
         {
             string s = UrlOf(url);
@@ -67,7 +62,6 @@ namespace TTTTileStudio
                 return rest.ToLowerInvariant();
             }
         }
-
         private static string Key(string host)
         {
             var sb = new StringBuilder();
@@ -78,7 +72,6 @@ namespace TTTTileStudio
             if (k.Length > 80) k = k.Substring(0, 80);
             return k;
         }
-
         public static string CachedName(string host)
         {
             try
@@ -90,7 +83,6 @@ namespace TTTTileStudio
             }
             catch { return ""; }
         }
-
         private static void SaveName(string host, string name)
         {
             try
@@ -100,38 +92,35 @@ namespace TTTTileStudio
             }
             catch { }
         }
-
         public static async Task<string> FetchNameAsync(string url, bool force = false)
         {
             string host = HostOf(url);
             if (host.Length == 0) return "";
-
             if (!force)
             {
                 string c = CachedName(host);
                 if (c.Length > 0) return c;
             }
-
             string html = "";
             try
             {
                 using (var resp = await Http.GetAsync(url).ConfigureAwait(false))
                 {
+                    if (!resp.IsSuccessStatusCode) return "";
                     if (resp.Content != null)
                     {
                         byte[] bytes = await resp.Content.ReadAsByteArrayAsync().ConfigureAwait(false);
+                        if (bytes == null || bytes.Length == 0 || bytes.Length > 2 * 1024 * 1024) return "";
                         html = DecodeHtml(bytes, resp.Content.Headers.ContentType?.CharSet);
                     }
                 }
             }
             catch { }
-
             string name = NameFromHtml(html);
             if (name.Length == 0) name = WebName.Guess(url);
             SaveName(host, name);
             return name;
         }
-
         private static string DecodeHtml(byte[] bytes, string charset)
         {
             if (bytes == null || bytes.Length == 0) return "";
@@ -158,14 +147,12 @@ namespace TTTTileStudio
             }
             try { return enc.GetString(bytes); } catch { return ""; }
         }
-
         private static readonly Regex ReTitle =
             new Regex(@"<title[^>]*>(.*?)</title>", RegexOptions.IgnoreCase | RegexOptions.Singleline);
         private static readonly Regex ReMeta =
             new Regex(@"<meta\b[^>]*>", RegexOptions.IgnoreCase | RegexOptions.Singleline);
         private static readonly Regex ReAttr =
             new Regex(@"([a-zA-Z:_-]+)\s*=\s*(""[^""]*""|'[^']*'|[^\s>]+)", RegexOptions.Singleline);
-
         private static System.Collections.Generic.Dictionary<string, string> Attrs(string tag)
         {
             var d = new System.Collections.Generic.Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
@@ -179,11 +166,9 @@ namespace TTTTileStudio
             }
             return d;
         }
-
         private static string NameFromHtml(string html)
         {
             if (string.IsNullOrEmpty(html)) return "";
-
             string site = "";
             string app = "";
             foreach (Match m in ReMeta.Matches(html))
@@ -195,15 +180,12 @@ namespace TTTTileStudio
                 if (prop.Equals("og:site_name", StringComparison.OrdinalIgnoreCase) && site.Length == 0) site = content;
                 else if (prop.Equals("application-name", StringComparison.OrdinalIgnoreCase) && app.Length == 0) app = content;
             }
-
             if (Clean(site).Length > 0) return Trim(Clean(site));
             if (Clean(app).Length > 0) return Trim(Clean(app));
-
             var mt = ReTitle.Match(html);
             if (!mt.Success) return "";
             string raw = Clean(mt.Groups[1].Value);
             if (raw.Length == 0) return "";
-
             string[] seps = { " - ", " – ", " — ", "_", "|", "｜", " · ", "·", " (" };
             string best = raw;
             foreach (string sep in seps)
@@ -215,14 +197,12 @@ namespace TTTTileStudio
             }
             return Trim(best);
         }
-
         private static string Trim(string s)
         {
             s = (s ?? "").Trim();
             if (s.Length > 20) s = s.Substring(0, 20).Trim();
             return s;
         }
-
         private static string Clean(string s)
         {
             if (string.IsNullOrEmpty(s)) return "";

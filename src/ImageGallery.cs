@@ -3,14 +3,12 @@ using System.Collections.Generic;
 using System.IO;
 using System.Security.Cryptography;
 using System.Text;
-
+using System.Text.RegularExpressions;
 namespace TTTTileStudio
 {
     public static class ImageGallery
     {
-
         private static readonly string[] Candidates = BuildCandidates();
-
         private static string[] BuildCandidates()
         {
             var list = new List<string>();
@@ -37,9 +35,7 @@ namespace TTTTileStudio
             catch { }
             return list.ToArray();
         }
-
         private static string _dir;
-
         public static string Dir
         {
             get
@@ -54,23 +50,19 @@ namespace TTTTileStudio
                 return _dir;
             }
         }
-
         public static bool Available => !string.IsNullOrEmpty(Dir);
-
         public static bool IsAscii(string path)
         {
             if (string.IsNullOrEmpty(path)) return true;
             foreach (char c in path) if (c >= 128) return false;
             return true;
         }
-
         public static bool IsInGallery(string path)
         {
             string d = Dir;
             return !string.IsNullOrEmpty(d) && !string.IsNullOrEmpty(path)
                 && path.StartsWith(d, StringComparison.OrdinalIgnoreCase);
         }
-
         private static string Hash(string s)
         {
             using (var md5 = MD5.Create())
@@ -81,24 +73,22 @@ namespace TTTTileStudio
                 return sb.ToString();
             }
         }
-
         private static string Ext(string path)
         {
             string e = (Path.GetExtension(path) ?? "").ToLowerInvariant();
             return string.IsNullOrEmpty(e) ? ".png" : e;
         }
-
-        private static void CopyIfChanged(string src, string dest)
+        private static string ContentHash(string path)
         {
-            if (File.Exists(dest))
+            using (var sha = SHA256.Create())
+            using (var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
             {
-                var a = new FileInfo(src);
-                var b = new FileInfo(dest);
-                if (a.Length == b.Length && a.LastWriteTimeUtc <= b.LastWriteTimeUtc) return;
+                byte[] h = sha.ComputeHash(fs);
+                var sb = new StringBuilder();
+                for (int i = 0; i < 6; i++) sb.Append(h[i].ToString("X2"));
+                return sb.ToString();
             }
-            File.Copy(src, dest, true);
         }
-
         public static string ImportFile(string src, bool force = true)
         {
             if (string.IsNullOrWhiteSpace(src) || !File.Exists(src)) return src;
@@ -106,15 +96,23 @@ namespace TTTTileStudio
             if (!force && IsAscii(src)) return src;
             string dir = Dir;
             if (string.IsNullOrEmpty(dir)) return src;
+            string tmp = "";
             try
             {
-                string dest = Path.Combine(dir, "g" + Hash(src) + Ext(src));
-                CopyIfChanged(src, dest);
+                string content;
+                try { content = ContentHash(src); }
+                catch { return src; }
+                string dest = Path.Combine(dir, "g" + Hash(src) + "_" + content + Ext(src));
+                if (File.Exists(dest)) return dest;
+                tmp = Path.Combine(dir, "tmp_" + Guid.NewGuid().ToString("N") + Ext(src));
+                File.Copy(src, tmp, true);
+                File.Move(tmp, dest, true);
+                tmp = "";
                 return dest;
             }
             catch { return src; }
+            finally { try { if (tmp.Length > 0 && File.Exists(tmp)) File.Delete(tmp); } catch { } }
         }
-
         public static string ImportFolder(string folder, bool force = true)
         {
             if (string.IsNullOrWhiteSpace(folder)) return folder;
@@ -122,25 +120,27 @@ namespace TTTTileStudio
             if (!force && IsAscii(folder)) return folder;
             string dir = Dir;
             if (string.IsNullOrEmpty(dir)) return folder;
+            string sub = "";
             try
             {
-                string sub = Path.Combine(dir, "f" + Hash(folder));
-                Directory.CreateDirectory(sub);
                 var files = SlideEngine.ListImages(folder);
+                string stamp = DateTime.Now.ToString("yyyyMMdd_HHmmss_fff") + "_" + Guid.NewGuid().ToString("N").Substring(0, 4);
+                sub = Path.Combine(dir, "f" + Hash(folder) + "_" + stamp);
+                Directory.CreateDirectory(sub);
                 for (int i = 0; i < files.Count; i++)
                 {
-                    try
-                    {
-                        string dest = Path.Combine(sub, i.ToString("D5") + Ext(files[i]));
-                        CopyIfChanged(files[i], dest);
-                    }
-                    catch { }
+                    string dest = Path.Combine(sub, i.ToString("D5") + Ext(files[i]));
+                    try { File.Copy(files[i], dest, true); }
+                    catch { try { if (File.Exists(dest)) File.Delete(dest); } catch { } }
                 }
                 return sub;
             }
-            catch { return folder; }
+            catch
+            {
+                try { if (sub.Length > 0 && Directory.Exists(sub)) Directory.Delete(sub, true); } catch { }
+                return folder;
+            }
         }
-
         public static bool ImportConfig(SlideConfig c)
         {
             if (c == null) return false;
@@ -178,7 +178,6 @@ namespace TTTTileStudio
             catch { }
             return changed;
         }
-
         private static string Joined(TilePicSet s)
         {
             if (s == null) return "";
@@ -189,7 +188,6 @@ namespace TTTTileStudio
             if (s.Small != null) all.AddRange(s.Small);
             return string.Join("|", all);
         }
-
         public static void ImportPicSet(TilePicSet set, bool force = true)
         {
             if (set == null) return;
@@ -198,7 +196,6 @@ namespace TTTTileStudio
             ImportList(set.Medium, force);
             ImportList(set.Small, force);
         }
-
         private static void ImportList(List<string> list, bool force)
         {
             if (list == null) return;
@@ -208,7 +205,6 @@ namespace TTTTileStudio
                 try { list[i] = ImportFile(list[i], force); } catch { }
             }
         }
-
         public static HashSet<string> ReferencedPaths(SlideConfig c)
         {
             var set = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -246,30 +242,52 @@ namespace TTTTileStudio
                 foreach (string d in extraDirs) set.Add(d);
             return set;
         }
-
+        public static void AddXmlReferences(string xml, HashSet<string> set)
+        {
+            if (string.IsNullOrEmpty(xml) || set == null) return;
+            foreach (Match m in Regex.Matches(xml, "src\\s*=\\s*[\"']([^\"']+)[\"']", RegexOptions.IgnoreCase))
+            {
+                string v = System.Net.WebUtility.HtmlDecode(m.Groups[1].Value).Trim();
+                if (v.Length == 0) continue;
+                if (v.StartsWith("file:///", StringComparison.OrdinalIgnoreCase))
+                {
+                    try { v = new Uri(v).LocalPath; } catch { }
+                }
+                set.Add(v);
+                try
+                {
+                    string d = Path.GetDirectoryName(v);
+                    string gd = Dir;
+                    if (!string.IsNullOrEmpty(d) && !string.IsNullOrEmpty(gd) && d.StartsWith(gd, StringComparison.OrdinalIgnoreCase))
+                        set.Add(d);
+                }
+                catch { }
+            }
+        }
         public static int CleanUnused(HashSet<string> referenced)
         {
             int n = 0;
             string dir = Dir;
             if (string.IsNullOrEmpty(dir) || !Directory.Exists(dir)) return 0;
-            referenced = referenced ?? new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            if (referenced == null) return 0;
             try
             {
                 foreach (string sub in Directory.GetDirectories(dir))
                 {
                     if (referenced.Contains(sub)) continue;
+                    if (Path.GetFileName(sub).StartsWith("tmp_", StringComparison.OrdinalIgnoreCase)) continue;
                     try { Directory.Delete(sub, true); n++; } catch { }
                 }
                 foreach (string f in Directory.GetFiles(dir))
                 {
                     if (referenced.Contains(f)) continue;
+                    if (Path.GetFileName(f).StartsWith("tmp_", StringComparison.OrdinalIgnoreCase)) continue;
                     try { File.Delete(f); n++; } catch { }
                 }
             }
             catch { }
             return n;
         }
-
         public static void Clear()
         {
             string dir = Dir;

@@ -2,21 +2,19 @@ using Microsoft.UI.Xaml;
 using System;
 using System.IO;
 using System.Runtime.InteropServices;
-
 namespace TTTTileStudio
 {
     public partial class App : Application
     {
         public static Window MainWindow { get; private set; }
-
         public static int SelectedTileId = 1;
-
         public App()
         {
             Log("App ctor");
             UnhandledException += (s, e) =>
             {
                 CrashLog("UNHANDLED " + e.Exception);
+                WriteKey("界面未处理异常：" + (e.Message ?? "") + "\r\n" + e.Exception);
                 e.Handled = true;
             };
             AppDomain.CurrentDomain.UnhandledException += (s, e) =>
@@ -29,71 +27,101 @@ namespace TTTTileStudio
             InitializeComponent();
             Log("InitializeComponent done");
         }
-
-        public static void CrashLog(string s) { try { System.IO.File.AppendAllText(System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"TTT_crash.txt"), DateTime.Now.ToString("HH:mm:ss")+" "+s+"\r\n"); } catch {} }
-
+        public static void CrashLog(string s)
+        {
+            try
+            {
+                string path = LogFilePath();
+                string line = DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss.fff") + " [crash] " + (s ?? "") + "\r\n";
+                WriteCrashLineSync(line);
+            }
+            catch { }
+        }
+        private static void WriteCrashLineSync(string line)
+        {
+            try
+            {
+                lock (_flushLock)
+                {
+                    string path = LogFilePath();
+                    if (_logSize < 0)
+                    {
+                        var fi = new FileInfo(path);
+                        _logSize = fi.Exists ? fi.Length : 0;
+                    }
+                    byte[] bytes = _utf8.GetBytes(line);
+                    if (_logSize > 0 && _logSize + bytes.Length > LogMaxBytes)
+                    {
+                        try { File.Copy(path, path + ".old", true); } catch { }
+                        try { File.WriteAllText(path, "", _utf8); } catch { }
+                        _logSize = 0;
+                    }
+                    using (var fs = new FileStream(path, FileMode.Append, FileAccess.Write, FileShare.ReadWrite))
+                    {
+                        fs.Write(bytes, 0, bytes.Length);
+                    }
+                    _logSize += bytes.Length;
+                }
+            }
+            catch { }
+        }
+        private static bool TestCmdEnabled()
+        {
+            return string.Equals(Environment.GetEnvironmentVariable("TTT_DEBUG_TESTS") ?? "", "1", StringComparison.Ordinal);
+        }
+        private static System.Threading.Tasks.Task _startupCleanupTask;
         protected override void OnLaunched(LaunchActivatedEventArgs args)
         {
-
-            if (Array.IndexOf(Environment.GetCommandLineArgs(), "/barrierpush") >= 0)
+            try { ApplyLogLevel(SettingsStore.EffectiveLogLevel(SettingsStore.Load())); } catch (Exception ex) { WriteLog("设置读取失败：" + ex.Message); }
+            if (TestCmdEnabled() && Array.IndexOf(Environment.GetCommandLineArgs(), "/barrierpush") >= 0)
             {
                 RunBarrierPush();
                 Exit();
                 return;
             }
-
-            if (Array.IndexOf(Environment.GetCommandLineArgs(), "/waterfallpush") >= 0)
+            if (TestCmdEnabled() && Array.IndexOf(Environment.GetCommandLineArgs(), "/waterfallpush") >= 0)
             {
                 RunWaterfallPush();
                 Exit();
                 return;
             }
-
-            if (Array.IndexOf(Environment.GetCommandLineArgs(), "/animpush") >= 0)
+            if (TestCmdEnabled() && Array.IndexOf(Environment.GetCommandLineArgs(), "/animpush") >= 0)
             {
                 RunAnimPush();
                 Exit();
                 return;
             }
-
-
-            if (Array.IndexOf(Environment.GetCommandLineArgs(), "/peekpush") >= 0)
+            if (TestCmdEnabled() && Array.IndexOf(Environment.GetCommandLineArgs(), "/peekpush") >= 0)
             {
                 RunPeekPush();
                 Exit();
                 return;
             }
-
-            if (Array.IndexOf(Environment.GetCommandLineArgs(), "/pinpush") >= 0)
+            if (TestCmdEnabled() && Array.IndexOf(Environment.GetCommandLineArgs(), "/pinpush") >= 0)
             {
                 RunPinPush();
                 Exit();
                 return;
             }
-
-            if (Array.IndexOf(Environment.GetCommandLineArgs(), "/peekmix") >= 0)
+            if (TestCmdEnabled() && Array.IndexOf(Environment.GetCommandLineArgs(), "/peekmix") >= 0)
             {
                 RunPeekMix();
                 Exit();
                 return;
             }
-
-
-            if (Array.IndexOf(Environment.GetCommandLineArgs(), "/queuepush") >= 0)
+            if (TestCmdEnabled() && Array.IndexOf(Environment.GetCommandLineArgs(), "/queuepush") >= 0)
             {
                 RunQueuePush();
                 Exit();
                 return;
             }
-
-            if (Array.IndexOf(Environment.GetCommandLineArgs(), "/barrierclear") >= 0)
+            if (TestCmdEnabled() && Array.IndexOf(Environment.GetCommandLineArgs(), "/barrierclear") >= 0)
             {
                 RunBarrierClear();
                 Exit();
                 return;
             }
-
-            if (Array.IndexOf(Environment.GetCommandLineArgs(), "/solidtest") >= 0)
+            if (TestCmdEnabled() && Array.IndexOf(Environment.GetCommandLineArgs(), "/solidtest") >= 0)
             {
                 int id = 1;
                 try { int.TryParse(Environment.GetEnvironmentVariable("TTT_SOLID_TILE"), out id); } catch { }
@@ -123,15 +151,14 @@ namespace TTTTileStudio
                 try
                 {
                     App.NoWrite(Path.Combine(StudioStore.DataDir, "solidtest.txt"),
-                        (ok ? "SOLID_OK" : "SOLID_FAIL") + "\r\n" + note,
+                        (ok ? "SOLID_OK" : "SOLID_FAIL " + note) + "\r\n" + note,
                         new System.Text.UTF8Encoding(false));
                 }
                 catch { }
-                Exit();
+                ExitWith(ok ? 0 : 1);
                 return;
             }
-
-            if (Array.IndexOf(Environment.GetCommandLineArgs(), "/pushcurrent") >= 0)
+            if (TestCmdEnabled() && Array.IndexOf(Environment.GetCommandLineArgs(), "/pushcurrent") >= 0)
             {
                 int id = 1;
                 try { int.TryParse(Environment.GetEnvironmentVariable("TTT_PUSH_TILE"), out id); } catch { }
@@ -154,14 +181,15 @@ namespace TTTTileStudio
                         new System.Text.UTF8Encoding(false));
                 }
                 catch { }
-                Exit();
+                ExitWith(ok ? 0 : 1);
                 return;
             }
-
-            if (Array.IndexOf(Environment.GetCommandLineArgs(), "/buildonly") >= 0)
+            if (TestCmdEnabled() && Array.IndexOf(Environment.GetCommandLineArgs(), "/buildonly") >= 0)
             {
                 string err;
-                bool ok = StudioPack.Build(StudioStore.Load(), out err);
+                bool ok = false;
+                try { ok = StudioPack.Build(StudioStore.Load(), out err); }
+                catch (Exception ex) { err = ex.Message; }
                 try
                 {
                     App.NoWrite(Path.Combine(StudioStore.DataDir, "buildonly.txt"),
@@ -169,14 +197,16 @@ namespace TTTTileStudio
                         new System.Text.UTF8Encoding(false));
                 }
                 catch { }
-                Exit();
+                if (!ok) WriteKey("buildonly FAIL: " + err);
+                ExitWith(ok ? 0 : 1);
                 return;
             }
-
-            if (Array.IndexOf(Environment.GetCommandLineArgs(), "/installonly") >= 0)
+            if (TestCmdEnabled() && Array.IndexOf(Environment.GetCommandLineArgs(), "/installonly") >= 0)
             {
                 string err;
-                bool ok = StudioPack.Install(true, out err);
+                bool ok = false;
+                try { ok = StudioPack.Install(true, out err); }
+                catch (Exception ex) { err = ex.Message; }
                 try
                 {
                     App.NoWrite(Path.Combine(StudioStore.DataDir, "installonly.txt"),
@@ -184,81 +214,72 @@ namespace TTTTileStudio
                         new System.Text.UTF8Encoding(false));
                 }
                 catch { }
-                Exit();
+                if (!ok) WriteKey("installonly FAIL: " + err);
+                ExitWith(ok ? 0 : 1);
                 return;
             }
-
-            if (Array.IndexOf(Environment.GetCommandLineArgs(), "/install") >= 0)
+            if (TestCmdEnabled() && Array.IndexOf(Environment.GetCommandLineArgs(), "/install") >= 0)
             {
                 var cfg = StudioStore.Load();
-                if (cfg.Tiles.Count == 0 && !cfg.ClearedByUser)
-                {
-                    string ph = Placeholder.Make(1);
-                    var t = new TileEntry { Id = 1, Name = StudioStore.DefaultName(1) };
-                    foreach (string k in new[] { "large", "wide", "medium", "small" }) t.SetImage(k, ph);
-                    cfg.Tiles.Add(t);
-                    StudioStore.Save(cfg);
-                }
-                string err;
-                bool ok = StudioPack.BuildAndInstall(cfg, out err);
+                string err = "";
+                bool ok = false;
+                try { ok = StudioPack.BuildAndInstall(cfg, out err); }
+                catch (Exception ex) { err = ex.Message; }
                 string daemon = "";
-                try { BackgroundService.EnsureAutoStart(out daemon); } catch { }
+                try { BackgroundService.EnsureAutoStart(out daemon); } catch (Exception ex) { daemon = ex.Message; }
                 try
                 {
-                    File.WriteAllText(Path.Combine(StudioStore.DataDir, "install-result.txt"),
+                    App.NoWrite(Path.Combine(StudioStore.DataDir, "install-result.txt"),
                         (ok ? "INSTALL_OK" : "INSTALL_FAIL " + err) + "\r\n"
                         + "daemon: " + daemon + "\r\n"
                         + string.Join("\r\n", StudioPack.Log),
                         new System.Text.UTF8Encoding(false));
                 }
                 catch { }
-                Exit();
+                if (!ok) WriteKey("install FAIL: " + err);
+                ExitWith(ok ? 0 : 1);
                 return;
             }
-
             if (Array.IndexOf(Environment.GetCommandLineArgs(), "/uninstall") >= 0)
             {
                 var argv = Environment.GetCommandLineArgs();
                 bool quiet = Array.IndexOf(argv, "/quiet") >= 0;
                 bool purge = Array.IndexOf(argv, "/purge") >= 0;
                 bool removeDir = Array.IndexOf(argv, "/removedir") >= 0;
-
                 var sb = new System.Text.StringBuilder();
+                bool unOk = false;
                 try
                 {
-                    Uninstaller.Run(purge, removeDir, quiet, s =>
+                    unOk = Uninstaller.Run(purge, removeDir, quiet, s =>
                     {
                         sb.AppendLine(s);
                         WriteLog("[uninstall] " + s);
                     });
                 }
                 catch (Exception ex) { sb.AppendLine("FAIL " + ex); }
-
+                string report = (unOk ? "UNINSTALL_OK" : "UNINSTALL_FAIL") + "\r\n" + sb.ToString();
                 try
                 {
                     App.NoWrite(Path.Combine(StudioStore.DataDir, "uninstall.txt"),
-                        sb.ToString(), new System.Text.UTF8Encoding(false));
+                        report, new System.Text.UTF8Encoding(false));
                 }
                 catch { }
-
+                if (!unOk) WriteKey("uninstall FAIL:\r\n" + report);
                 if (!quiet)
                 {
-
-                    ShowUninstallReport(sb.ToString());
+                    ShowUninstallReport(report);
                 }
-                Exit();
+                ExitWith(unOk ? 0 : 1);
                 return;
             }
-
-            if (Array.IndexOf(Environment.GetCommandLineArgs(), "/icontest") >= 0)
+            if (TestCmdEnabled() && Array.IndexOf(Environment.GetCommandLineArgs(), "/icontest") >= 0)
             {
                 var argv = Environment.GetCommandLineArgs();
                 RunIconTest(argv.Length > 1 ? argv[argv.Length - 1] : "");
                 Exit();
                 return;
             }
-
-            if (Array.IndexOf(Environment.GetCommandLineArgs(), "/peekprobe") >= 0)
+            if (TestCmdEnabled() && Array.IndexOf(Environment.GetCommandLineArgs(), "/peekprobe") >= 0)
             {
                 var argv3 = Environment.GetCommandLineArgs();
                 int rounds = 1, gapMs = 4000, tileId2 = 1;
@@ -280,8 +301,7 @@ namespace TTTTileStudio
                 th2.Start();
                 return;
             }
-
-            if (Array.IndexOf(Environment.GetCommandLineArgs(), "/peekanim") >= 0)
+            if (TestCmdEnabled() && Array.IndexOf(Environment.GetCommandLineArgs(), "/peekanim") >= 0)
             {
                 var pv = Environment.GetCommandLineArgs();
                 string from = "", to = "";
@@ -306,14 +326,13 @@ namespace TTTTileStudio
                             new System.Text.UTF8Encoding(false));
                     }
                     catch { }
-                    System.Environment.Exit(0);
+                    System.Environment.Exit(r == null ? 0 : 1);
                 });
                 tpe.IsBackground = true;
                 tpe.Start();
                 return;
             }
-
-            if (Array.IndexOf(Environment.GetCommandLineArgs(), "/animprobe") >= 0)
+            if (TestCmdEnabled() && Array.IndexOf(Environment.GetCommandLineArgs(), "/animprobe") >= 0)
             {
                 var av = Environment.GetCommandLineArgs();
                 int frames = 12, frameMs = 60, aid = 1;
@@ -333,82 +352,56 @@ namespace TTTTileStudio
                 tha.Start();
                 return;
             }
-
-            if (Array.IndexOf(Environment.GetCommandLineArgs(), "/pushafter") >= 0)
+            if (TestCmdEnabled() && Array.IndexOf(Environment.GetCommandLineArgs(), "/pushafter") >= 0)
             {
                 var argv2 = Environment.GetCommandLineArgs();
                 int delay = 5;
                 for (int i = 0; i < argv2.Length - 1; i++)
                     if (argv2[i] == "/pushafter") { int.TryParse(argv2[i + 1], out delay); break; }
                 if (delay < 1) delay = 1;
-
                 var tDelay = delay;
                 var th = new System.Threading.Thread(() => RunPushAfter(tDelay));
                 th.IsBackground = true;
                 th.Start();
                 return;
             }
-
-            if (Array.IndexOf(Environment.GetCommandLineArgs(), "/pushtest") >= 0)
+            if (TestCmdEnabled() && Array.IndexOf(Environment.GetCommandLineArgs(), "/pushtest") >= 0)
             {
                 RunPushTest();
                 Exit();
                 return;
             }
-
-            if (Array.IndexOf(Environment.GetCommandLineArgs(), "/cleartile") >= 0)
+            if (TestCmdEnabled() && Array.IndexOf(Environment.GetCommandLineArgs(), "/cleartile") >= 0)
             {
+                AcquireGuiMutex();
                 RunClearTile();
+                FlushLogs();
                 Exit();
                 return;
             }
-
-            if (Array.IndexOf(Environment.GetCommandLineArgs(), "/togglecheck") >= 0)
+            if (TestCmdEnabled() && Array.IndexOf(Environment.GetCommandLineArgs(), "/togglecheck") >= 0)
             {
+                AcquireGuiMutex();
                 RunToggleCheck();
                 Exit();
                 return;
             }
-
-            if (Array.IndexOf(Environment.GetCommandLineArgs(), "/tilestate") >= 0)
+            if (TestCmdEnabled() && Array.IndexOf(Environment.GetCommandLineArgs(), "/tilestate") >= 0)
             {
                 RunTileState();
                 Exit();
                 return;
             }
-
-            if (Array.IndexOf(Environment.GetCommandLineArgs(), "/fixtile") >= 0)
+            if (TestCmdEnabled() && Array.IndexOf(Environment.GetCommandLineArgs(), "/fixtile") >= 0)
             {
                 RunFixTile();
                 Exit();
                 return;
             }
-
             Log("OnLaunched");
-
             var settings = SettingsStore.Load();
-            App.DebugLog = settings.DebugLog;
+            App.ApplyLogLevel(SettingsStore.EffectiveLogLevel(settings));
             if (App.DebugLog) Log("settings loaded, debug log ON");
-
-            if (!settings.OriginalIconDefaulted)
-            {
-                try
-                {
-                    StudioStore.SetOriginalIconAll(false);
-                    if (Directory.Exists(StudioPack.PackageDir))
-                    {
-                        foreach (var t in StudioStore.Load().Tiles)
-                        {
-                            string se;
-                            StaticTiles.WriteForTile(t.Id, t, out se);
-                        }
-                    }
-                }
-                catch { }
-                settings.OriginalIconDefaulted = true;
-                SettingsStore.Save(settings);
-            }
-
             if (Array.IndexOf(Environment.GetCommandLineArgs(), "/tray") >= 0)
             {
                 try
@@ -419,15 +412,13 @@ namespace TTTTileStudio
                 }
                 catch (Exception ex)
                 {
-                    WriteLog("daemon FAIL: " + ex);
+                    WriteKey("daemon FAIL: " + ex);
                     Exit();
                     return;
                 }
             }
-
             try
             {
-
                 if (!AcquireGuiMutex())
                 {
                     Log("second instance -> activate existing");
@@ -437,21 +428,66 @@ namespace TTTTileStudio
                         return;
                     }
                     Log("wake failed, starting a fresh window anyway");
-
                 }
-
+                try
+                {
+                    _startupCleanupTask = System.Threading.Tasks.Task.Run(delegate
+                    {
+                        try { TileCleaner.RunStartupCleanup(); } catch { }
+                        if (!settings.OriginalIconDefaulted)
+                        {
+                            try
+                            {
+                                StudioStore.SetOriginalIconAll(false);
+                                if (Directory.Exists(StudioPack.PackageDir))
+                                {
+                                    foreach (var t in StudioStore.Load().Tiles)
+                                    {
+                                        string se;
+                                        StaticTiles.WriteForTile(t.Id, t, out se, null, false);
+                                    }
+                                }
+                                settings.OriginalIconDefaulted = true;
+                                SettingsStore.Save(settings);
+                            }
+                            catch { }
+                        }
+                    });
+                }
+                catch { _startupCleanupTask = null; }
                 StartWakeListener();
-
+                try { SlideEngine.StartSysWatch(); } catch { }
                 Uninstaller.EnsureArpEntry();
-
-
-
                 var w = new MainWindow();
                 Log("MainWindow created");
                 MainWindow = w;
                 w.Activate();
                 Log("Activated");
-
+                try
+                {
+                    System.Threading.Tasks.Task.Run(async delegate
+                    {
+                        try
+                        {
+                            var cleanup = _startupCleanupTask ?? System.Threading.Tasks.Task.CompletedTask;
+                            await System.Threading.Tasks.Task.WhenAny(cleanup, System.Threading.Tasks.Task.Delay(60000));
+                            PackQueue.QueueIfStale();
+                        }
+                        catch { }
+                    });
+                }
+                catch { }
+                try
+                {
+                    string upgradeReport = UpgradeCheck.RunIfPending();
+                    if (upgradeReport.Length > 0)
+                    {
+                        WriteLog(upgradeReport);
+                        w.DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low,
+                            () => UpgradeCheck.ShowReport(w, upgradeReport));
+                    }
+                }
+                catch (Exception ex) { WriteLog("upgrade check FAIL: " + ex.Message); }
                 if (settings.AutoStartSlides)
                 {
                     w.DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Normal, () =>
@@ -484,15 +520,12 @@ namespace TTTTileStudio
                 throw;
             }
         }
-
         [DllImport("user32.dll", CharSet = CharSet.Unicode, EntryPoint = "MessageBoxW")]
         private static extern int MessageBoxW(IntPtr hWnd, string text, string caption, uint type);
-
         private static void ShowUninstallReport(string text)
         {
             try { MessageBoxW(IntPtr.Zero, text, "TTTTile Studio 卸载", 0x40); } catch { }
         }
-
         private static void RunIconTest(string target)
         {
             var sb = new System.Text.StringBuilder();
@@ -528,7 +561,6 @@ namespace TTTTileStudio
                 }
             }
             catch (Exception ex) { sb.AppendLine("FAIL " + ex); }
-
             try
             {
                 App.NoWrite(Path.Combine(StudioStore.DataDir, "icontest.txt"),
@@ -536,17 +568,14 @@ namespace TTTTileStudio
             }
             catch { }
         }
-
         private static void RunAnimPush()
         {
             int n = 1;
             try { int.TryParse(Environment.GetEnvironmentVariable("TTT_BARRIER_N"), out n); } catch { }
             if (n < 1) n = 1;
             if (n > 24) n = 24;
-
             string mode = (Environment.GetEnvironmentVariable("TTT_ANIM_MODE") ?? "flip").ToLowerInvariant();
             if (mode != "peek" && mode != "fade") mode = "flip";
-
             int repeats = 4;
             try { int.TryParse(Environment.GetEnvironmentVariable("TTT_ANIM_REPEATS"), out repeats); } catch { }
             if (repeats < 1) repeats = 1;
@@ -555,9 +584,7 @@ namespace TTTTileStudio
             try { int.TryParse(Environment.GetEnvironmentVariable("TTT_ANIM_GAP_MS"), out gapMs); } catch { }
             if (gapMs < 0) gapMs = 0;
             if (gapMs > 500) gapMs = 500;
-
             bool finishAlign = Environment.GetEnvironmentVariable("TTT_ANIM_FINISH") != "0";
-
             string uri = "ms-appdata:///local/s" + n.ToString("00") + ".png";
             System.Func<string> makeFlip = () =>
             {
@@ -576,8 +603,6 @@ namespace TTTTileStudio
                     s += "<binding template=\"" + t + "\" branding=\"none\">" + bgs + "</binding>";
                 return s + "</visual></tile>";
             };
-
-
             bool align = false;
             try { align = Environment.GetEnvironmentVariable("TTT_ANIM_ALIGN") == "1"; } catch { }
             int clearWaitMs = 120;
@@ -597,7 +622,6 @@ namespace TTTTileStudio
                     catch { }
                 });
                 if (clearWaitMs > 0) System.Threading.Thread.Sleep(clearWaitMs);
-
                 int oldN = 0;
                 try { int.TryParse(Environment.GetEnvironmentVariable("TTT_ANIM_OLD"), out oldN); } catch { }
                 if (oldN >= 1 && oldN <= 24)
@@ -621,7 +645,6 @@ namespace TTTTileStudio
                     System.Threading.Thread.Sleep(60);
                 }
             }
-
             string run = DateTime.UtcNow.Ticks.ToString("X");
             var sw = System.Diagnostics.Stopwatch.StartNew();
             string err = null;
@@ -653,8 +676,6 @@ namespace TTTTileStudio
                     }
                     catch (Exception ex) { err = ex.Message; }
                 });
-
-
                 int flipDelayMs = 450;
                 try { int.TryParse(Environment.GetEnvironmentVariable("TTT_FLIP_FINISH_DELAY"), out flipDelayMs); } catch { }
                 if (flipDelayMs < 0) flipDelayMs = 0;
@@ -693,8 +714,6 @@ namespace TTTTileStudio
                     });
                     if (k < repeats - 1 && gapMs > 0) System.Threading.Thread.Sleep(gapMs);
                 }
-
-
                 if (finishAlign)
                 {
                     int tailDelayMs = 450;
@@ -702,12 +721,9 @@ namespace TTTTileStudio
                     if (tailDelayMs < 0) tailDelayMs = 0;
                     if (tailDelayMs > 3000) tailDelayMs = 3000;
                     if (tailDelayMs > 0) System.Threading.Thread.Sleep(tailDelayMs);
-
-
                     string xmlMode = Environment.GetEnvironmentVariable("TTT_ANIM_FINISH_XML") ?? "flip";
                     if (xmlMode != "peek") xmlMode = "flip";
                     string tailXml = xmlMode == "peek" ? makePeek() : makeFlip();
-
                     string tagMode = Environment.GetEnvironmentVariable("TTT_ANIM_FINISH_TAG") ?? "same";
                     string tailTag = tagMode == "new" ? ("at" + run)
                                    : tagMode == "fixed" ? "ap_tail"
@@ -725,7 +741,6 @@ namespace TTTTileStudio
                 }
             }
             sw.Stop();
-
             string ack = "N=" + n + " mode=" + mode + " repeats=" + repeats + " gap=" + gapMs
                 + "ms uri=" + uri + " elapsed=" + sw.Elapsed.TotalMilliseconds.ToString("F1") + "ms"
                 + " at=" + DateTime.Now.ToString("HH:mm:ss.fff")
@@ -737,7 +752,6 @@ namespace TTTTileStudio
             }
             catch { }
         }
-
         private static void RunPeekMix()
         {
             int n = 1, old = 0;
@@ -764,7 +778,6 @@ namespace TTTTileStudio
                 + " elapsed=" + sw.Elapsed.TotalMilliseconds.ToString("F1") + "ms" + (err != null ? " err=" + err : "");
             try { App.NoWrite(Path.Combine(StudioStore.DataDir, "barrier_ack.txt"), ack, new System.Text.UTF8Encoding(false)); } catch { }
         }
-
         private static void RunPinPush()
         {
             int n = 1, first = 1, count = 8;
@@ -796,7 +809,6 @@ namespace TTTTileStudio
             try { App.NoWrite(Path.Combine(StudioStore.DataDir, "barrier_ack.txt"),
                 "PIN n=" + n + " " + string.Join(" ", results), new System.Text.UTF8Encoding(false)); } catch { }
         }
-
         private static void RunPeekPush()
         {
             int n = 1, old = 0;
@@ -804,19 +816,14 @@ namespace TTTTileStudio
             try { int.TryParse(Environment.GetEnvironmentVariable("TTT_PEEK_OLD"), out old); } catch { }
             if (n < 1) n = 1; if (n > 24) n = 24;
             if (old < 1) old = (n > 1) ? n - 1 : 24;
-
             int repeats = 4, gapMs = 70;
             try { int.TryParse(Environment.GetEnvironmentVariable("TTT_ANIM_REPEATS"), out repeats); } catch { }
             try { int.TryParse(Environment.GetEnvironmentVariable("TTT_ANIM_GAP_MS"), out gapMs); } catch { }
             if (repeats < 2) repeats = 2; if (repeats > 12) repeats = 12;
             if (gapMs < 60) gapMs = 60; if (gapMs > 500) gapMs = 500;
-
             string newPath = "ms-appdata:///local/s" + n.ToString("00") + ".png";
             string oldPath = "ms-appdata:///local/s" + old.ToString("00") + ".png";
-
             TilePusher.SeedSwitchTag(DateTime.UtcNow.Ticks % 1000000000L);
-
-
             var sw = System.Diagnostics.Stopwatch.StartNew();
             string err = null;
             System.Threading.Tasks.Parallel.For(1, 9, id =>
@@ -849,7 +856,6 @@ namespace TTTTileStudio
             }
             catch { }
         }
-
         private static void RunQueuePush()
         {
             int tile = 1, start = 1;
@@ -860,7 +866,6 @@ namespace TTTTileStudio
             var imgs = new System.Collections.Generic.List<string>();
             for (int k = 0; k < 5; k++)
                 imgs.Add("ms-appdata:///local/s" + (start + k).ToString("00") + ".png");
-
             string err = null;
             int lo = tile == 0 ? 1 : tile, hi = tile == 0 ? 8 : tile;
             try
@@ -900,14 +905,12 @@ namespace TTTTileStudio
             try { App.NoWrite(Path.Combine(StudioStore.DataDir, "barrier_ack.txt"), ack, new System.Text.UTF8Encoding(false)); }
             catch { }
         }
-
         private static void RunBarrierPush()
         {
             int n = 1;
             try { int.TryParse(Environment.GetEnvironmentVariable("TTT_BARRIER_N"), out n); } catch { }
             if (n < 1) n = 1;
             if (n > 24) n = 24;
-
             int firstTile = 1, tileCount = 8;
             string sf = Environment.GetEnvironmentVariable("TTT_BARRIER_FIRST");
             string sc = Environment.GetEnvironmentVariable("TTT_BARRIER_COUNT");
@@ -915,7 +918,6 @@ namespace TTTTileStudio
             if (!string.IsNullOrEmpty(sc) && int.TryParse(sc, out int c)) tileCount = c;
             if (firstTile < 1) firstTile = 1;
             if (tileCount < 1) tileCount = 1;
-
             string uri = "ms-appdata:///local/s" + n.ToString("00") + ".png";
             string binding = "<image src=\"" + uri + "\" placement=\"background\" />";
             string xml = "<tile><visual version=\"3\">"
@@ -924,7 +926,6 @@ namespace TTTTileStudio
                 + "<binding template=\"TileMedium\">" + binding + "</binding>"
                 + "<binding template=\"TileSmall\">" + binding + "</binding>"
                 + "</visual></tile>";
-
             string tag = "b" + DateTime.UtcNow.Ticks.ToString("X");
             var sw = System.Diagnostics.Stopwatch.StartNew();
             string[] results = new string[tileCount];
@@ -939,7 +940,6 @@ namespace TTTTileStudio
                 }
                 catch (Exception ex) { results[i] = id + ":ex " + ex.Message; }
             });
-
             int flipDelayMs = 250;
             try { int.TryParse(Environment.GetEnvironmentVariable("TTT_FLIP_FINISH_DELAY"), out flipDelayMs); } catch { }
             if (flipDelayMs < 0) flipDelayMs = 0;
@@ -960,7 +960,6 @@ namespace TTTTileStudio
                 });
             }
             sw.Stop();
-
             string ack = "N=" + n + " uri=" + uri + " tiles=" + tileCount + " elapsed=" + sw.Elapsed.TotalMilliseconds.ToString("F1") + "ms"
                 + " at=" + DateTime.Now.ToString("HH:mm:ss.fff")
                 + "\r\n" + string.Join("\r\n", results);
@@ -971,19 +970,16 @@ namespace TTTTileStudio
             }
             catch { }
         }
-
         private static void RunWaterfallPush()
         {
             int n = 1;
             try { int.TryParse(Environment.GetEnvironmentVariable("TTT_BARRIER_N"), out n); } catch { }
             if (n < 1) n = 1;
             if (n > 24) n = 24;
-
             int stepMs = 70;
             try { int.TryParse(Environment.GetEnvironmentVariable("TTT_WF_STEP_MS"), out stepMs); } catch { }
             if (stepMs < 0) stepMs = 0;
             if (stepMs > 500) stepMs = 500;
-
             int firstTile = 1, tileCount = 8;
             string sf = Environment.GetEnvironmentVariable("TTT_BARRIER_FIRST");
             string sc = Environment.GetEnvironmentVariable("TTT_BARRIER_COUNT");
@@ -991,7 +987,6 @@ namespace TTTTileStudio
             if (!string.IsNullOrEmpty(sc) && int.TryParse(sc, out int c)) tileCount = c;
             if (firstTile < 1) firstTile = 1;
             if (tileCount < 1) tileCount = 1;
-
             string uri = "ms-appdata:///local/s" + n.ToString("00") + ".png";
             string binding = "<image src=\"" + uri + "\" placement=\"background\" />";
             string xml = "<tile><visual version=\"3\">"
@@ -1000,13 +995,11 @@ namespace TTTTileStudio
                 + "<binding template=\"TileMedium\">" + binding + "</binding>"
                 + "<binding template=\"TileSmall\">" + binding + "</binding>"
                 + "</visual></tile>";
-
             var sw = System.Diagnostics.Stopwatch.StartNew();
             var results = new System.Collections.Generic.List<string>();
             for (int i = 0; i < tileCount; i++)
             {
                 int id = firstTile + i;
-
                 string tag = "w" + id + "_" + DateTime.UtcNow.Ticks.ToString("X");
                 long atMs = sw.ElapsedMilliseconds;
                 try
@@ -1019,7 +1012,6 @@ namespace TTTTileStudio
                 if (i < tileCount - 1 && stepMs > 0) System.Threading.Thread.Sleep(stepMs);
             }
             sw.Stop();
-
             string ack = "N=" + n + " uri=" + uri + " step=" + stepMs + "ms tiles=" + tileCount
                 + " elapsed=" + sw.Elapsed.TotalMilliseconds.ToString("F1") + "ms"
                 + " at=" + DateTime.Now.ToString("HH:mm:ss.fff")
@@ -1031,7 +1023,6 @@ namespace TTTTileStudio
             }
             catch { }
         }
-
         private static void RunBarrierClear()
         {
             try
@@ -1045,7 +1036,6 @@ namespace TTTTileStudio
             }
             catch { }
         }
-
         private static void RunPushTest()
         {
             var sb = new System.Text.StringBuilder();
@@ -1053,7 +1043,6 @@ namespace TTTTileStudio
             try { int.TryParse(Environment.GetEnvironmentVariable("TTT_PUSH_TILE"), out tileId); } catch { }
             if (tileId <= 0) tileId = 1;
             string variant = Environment.GetEnvironmentVariable("TTT_PUSH_VARIANT") ?? "current";
-
             string xml;
             switch (variant)
             {
@@ -1075,7 +1064,6 @@ namespace TTTTileStudio
                         ? File.ReadAllText(Path.Combine(StudioStore.DataDir, "last-tile.xml")) : "";
                     break;
             }
-
             sb.AppendLine("tile=" + tileId + " variant=" + variant);
             sb.AppendLine("xml=" + xml);
             string err;
@@ -1088,7 +1076,6 @@ namespace TTTTileStudio
                 sb.AppendLine("ok=" + ok + " err=" + err);
             }
             catch (Exception ex) { sb.AppendLine("FAIL " + ex); }
-
             try
             {
                 App.NoWrite(Path.Combine(StudioStore.DataDir, "pushtest.txt"),
@@ -1096,7 +1083,6 @@ namespace TTTTileStudio
             }
             catch { }
         }
-
         private static void RunPeekProbe(int tileId, int rounds, int gapMs, string peekImg, string bgImg)
         {
             var sb = new System.Text.StringBuilder();
@@ -1108,13 +1094,11 @@ namespace TTTTileStudio
             {
                 string aumid = TilePusher.Aumid(StudioPack.PackageName, tileId);
                 var updater = Windows.UI.Notifications.TileUpdateManager.CreateTileUpdaterForApplication(aumid);
-
                 updater.Clear();
                 System.Threading.Thread.Sleep(400);
                 sb.AppendLine("cleared at " + DateTime.Now.ToString("HH:mm:ss.fff"));
                 Flush(sb);
                 TilePusher.DisableQueueAll(updater);
-
                 for (int k = 0; k < rounds; k++)
                 {
                     var doc = new Windows.Data.Xml.Dom.XmlDocument();
@@ -1136,7 +1120,6 @@ namespace TTTTileStudio
             Flush(sb);
             System.Environment.Exit(0);
         }
-
         private static void RunAnimProbe(int tileId, int frames, int frameMs, string fileList, bool sameTag)
         {
             var sb = new System.Text.StringBuilder();
@@ -1179,14 +1162,12 @@ namespace TTTTileStudio
             Flush(sb);
             System.Environment.Exit(0);
         }
-
         private static void RunPushAfter(int seconds)
         {
             var sb = new System.Text.StringBuilder();
             int tileId = 1;
             try { int.TryParse(Environment.GetEnvironmentVariable("TTT_PUSH_TILE"), out tileId); } catch { }
             if (tileId <= 0) tileId = 1;
-
             sb.AppendLine("pushafter delay=" + seconds + "s tile=" + tileId
                 + " at " + DateTime.Now.ToString("HH:mm:ss.fff"));
             try
@@ -1204,13 +1185,11 @@ namespace TTTTileStudio
                 string aumid = TilePusher.Aumid(StudioPack.PackageName, tileId);
                 sb.AppendLine("push at " + DateTime.Now.ToString("HH:mm:ss.fff"));
                 Flush(sb);
-
                 var err = System.Threading.Tasks.Task.Run(
                     () => SlideQueue.PushAsync(tileId, slots)).GetAwaiter().GetResult();
                 sb.AppendLine("result=" + (err == null ? "OK" : err));
             }
             catch (Exception ex) { sb.AppendLine("FAIL " + ex); }
-
             try
             {
                 App.NoWrite(Path.Combine(StudioStore.DataDir, "pushafter.txt"),
@@ -1218,7 +1197,6 @@ namespace TTTTileStudio
             }
             catch { }
         }
-
         private static void Flush(System.Text.StringBuilder sb)
         {
             try
@@ -1228,29 +1206,24 @@ namespace TTTTileStudio
             }
             catch { }
         }
-
         private static void RunClearTile()
         {
             var sb = new System.Text.StringBuilder();
             int tileId = 1;
             try { int.TryParse(Environment.GetEnvironmentVariable("TTT_CLEAR_TILE"), out tileId); } catch { }
             if (tileId <= 0) tileId = 1;
-
             sb.AppendLine("tile=" + tileId);
             try
             {
                 sb.AppendLine("before: dynamic=" + SlideEngine.DynamicOn(SlideEngine.Load(), tileId)
                               + " pushed=" + TileContentStore.IsPushed(tileId));
-
                 SlideEngine.SetDynamic(tileId, false);
                 TileContentStore.MarkCleared(tileId);
-
                 sb.AppendLine("after: dynamic=" + SlideEngine.DynamicOn(SlideEngine.Load(), tileId)
                               + " pushed=" + TileContentStore.IsPushed(tileId));
                 sb.AppendLine("ok");
             }
             catch (Exception ex) { sb.AppendLine("FAIL " + ex); }
-
             try
             {
                 App.NoWrite(Path.Combine(StudioStore.DataDir, "cleartile.txt"),
@@ -1258,30 +1231,40 @@ namespace TTTTileStudio
             }
             catch { }
         }
-
         private static void RunToggleCheck()
         {
             var sb = new System.Text.StringBuilder();
             int tileId = 1;
             try { int.TryParse(Environment.GetEnvironmentVariable("TTT_TOGGLE_TILE"), out tileId); } catch { }
             if (tileId <= 0) tileId = 1;
-
             sb.AppendLine("tile=" + tileId);
+            bool original = false;
             try
             {
+                original = SlideEngine.DynamicOn(SlideEngine.Load(), tileId);
                 sb.AppendLine("hasContent=" + !string.IsNullOrWhiteSpace(TileContentStore.Load(tileId).Xml));
                 DumpFlags(sb, "初始", tileId);
-
-                SlideEngine.SetDynamic(tileId, false);
+                sb.AppendLine("系统开关=" + TileSysState.Of(tileId));
+                SlideEngine.SetDynamic(tileId, !original);
                 DumpFlags(sb, "关后", tileId);
-
-                SlideEngine.SetDynamic(tileId, true);
+                sb.AppendLine("note=" + (SlideEngine.LastNote ?? ""));
+                SlideEngine.SetDynamic(tileId, original);
                 DumpFlags(sb, "开后", tileId);
-
+                sb.AppendLine("note=" + (SlideEngine.LastNote ?? ""));
+                sb.AppendLine("系统开关=" + TileSysState.Of(tileId));
                 sb.AppendLine("ok");
             }
             catch (Exception ex) { sb.AppendLine("FAIL " + ex); }
-
+            finally
+            {
+                try
+                {
+                    if (SlideEngine.DynamicOn(SlideEngine.Load(), tileId) != original)
+                        SlideEngine.SetDynamic(tileId, original);
+                }
+                catch { }
+                FlushLogs();
+            }
             try
             {
                 App.NoWrite(Path.Combine(StudioStore.DataDir, "togglecheck.txt"),
@@ -1289,7 +1272,6 @@ namespace TTTTileStudio
             }
             catch { }
         }
-
         private static void DumpFlags(System.Text.StringBuilder sb, string tag, int tileId)
         {
             var c = SlideEngine.Load();
@@ -1299,7 +1281,6 @@ namespace TTTTileStudio
                 + "  TileDynamic=" + FlagOf(c.TileDynamic, tileId)
                 + "  TilePlay=" + FlagOf(c.TilePlay, tileId));
         }
-
         private static void RunFixTile()
         {
             int id = 1;
@@ -1309,7 +1290,6 @@ namespace TTTTileStudio
                 if (!string.IsNullOrEmpty(v)) int.TryParse(v, out id);
             }
             catch { }
-
             var sb = new System.Text.StringBuilder();
             try
             {
@@ -1323,7 +1303,6 @@ namespace TTTTileStudio
             {
                 sb.AppendLine("ERR " + ex.GetType().Name + ": " + ex.Message);
             }
-
             try
             {
                 App.NoWrite(Path.Combine(StudioStore.DataDir, "fixtile.txt"),
@@ -1331,7 +1310,6 @@ namespace TTTTileStudio
             }
             catch { }
         }
-
         private static void RunTileState()
         {
             var sb = new System.Text.StringBuilder();
@@ -1351,7 +1329,6 @@ namespace TTTTileStudio
                 }
                 sb.AppendLine();
             }
-
             try
             {
                 App.NoWrite(Path.Combine(StudioStore.DataDir, "tilestate.txt"),
@@ -1359,15 +1336,12 @@ namespace TTTTileStudio
             }
             catch { }
         }
-
         private static string FlagOf(System.Collections.Generic.Dictionary<string, bool> d, int tileId)
         {
             if (d == null) return "-";
             return d.TryGetValue("T" + tileId, out bool v) ? v.ToString() : "-";
         }
-
         private static System.Threading.Mutex _guiMutex;
-
         private static bool AcquireGuiMutex()
         {
             try
@@ -1381,21 +1355,17 @@ namespace TTTTileStudio
             }
             catch { return true; }
         }
-
         [DllImport("user32.dll", CharSet = CharSet.Unicode)]
         private static extern IntPtr FindWindowEx(IntPtr parent, IntPtr after, string cls, string title);
         [DllImport("user32.dll")]
         private static extern bool ShowWindow(IntPtr h, int cmd);
         [DllImport("user32.dll")]
         private static extern bool SetForegroundWindow(IntPtr h);
-
         private static readonly string WakeEventName = @"Global\TTTTileStudio.Wake";
         private static System.Threading.EventWaitHandle _wakeHandle;
         private static System.Threading.Thread _wakeThread;
-
         private static bool ActivateExisting()
         {
-
             try
             {
                 IntPtr h = FindWindowEx(IntPtr.Zero, IntPtr.Zero, "WinUIDesktopWin32WindowClass", "TTTTile Studio");
@@ -1407,7 +1377,6 @@ namespace TTTTileStudio
                 }
             }
             catch { }
-
             try
             {
                 using (var ev = System.Threading.EventWaitHandle.OpenExisting(WakeEventName))
@@ -1417,10 +1386,8 @@ namespace TTTTileStudio
                 }
             }
             catch { }
-
             return false;
         }
-
         private static void StartWakeListener()
         {
             try
@@ -1438,7 +1405,6 @@ namespace TTTTileStudio
                             var w = MainWindow as MainWindow;
                             if (w != null)
                             {
-
                                 w.DispatcherQueue.TryEnqueue(() => w.ShowFromWake());
                             }
                         }
@@ -1450,13 +1416,211 @@ namespace TTTTileStudio
             }
             catch { }
         }
-
         public static bool DebugLog { get; set; }
-
-        public static void Log(string s) { }
-
-        public static void WriteLog(string s) { }
-
-        public static void NoWrite(string path, string content, System.Text.Encoding enc = null) { }
+        private static int _logLevel = 0;
+        private static readonly object _logLock = new object();
+        private static readonly object _flushLock = new object();
+        private static readonly System.Collections.Generic.Queue<string> _logQueue = new System.Collections.Generic.Queue<string>();
+        private static readonly System.Threading.AutoResetEvent _logSignal = new System.Threading.AutoResetEvent(false);
+        private static System.Threading.Thread _logThread;
+        private static long _logSize = -1;
+        private const int LogQueueMax = 2048;
+        private const long LogMaxBytes = 1024 * 1024;
+        private static readonly System.Text.UTF8Encoding _utf8 = new System.Text.UTF8Encoding(false);
+        public static int LogLevel => System.Threading.Volatile.Read(ref _logLevel);
+        public static string LogLevelText
+        {
+            get
+            {
+                int v = LogLevel;
+                return v <= 0 ? "关闭" : v == 1 ? "仅错误" : v == 2 ? "基础" : "调试";
+            }
+        }
+        public static void ApplyLogLevel(string level)
+        {
+            string l = (level ?? "").Trim().ToLowerInvariant();
+            int v = l == "off" ? 0 : l == "basic" ? 2 : l == "debug" ? 3 : 1;
+            System.Threading.Volatile.Write(ref _logLevel, v);
+            DebugLog = v >= 3;
+        }
+        private void ExitWith(int code)
+        {
+            if (code == 0) { Exit(); return; }
+            Environment.Exit(code);
+        }
+        public static string OpenLogDir()
+        {
+            try
+            {
+                string dir = LogDirPath();
+                Directory.CreateDirectory(dir);
+                System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(dir) { UseShellExecute = true });
+                return dir;
+            }
+            catch { return ""; }
+        }
+        private static string LogDirPath()
+        {
+            string root = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+            return Path.Combine(root, "TTTTileStudio");
+        }
+        private static string _logFilePath;
+        private static string LogFilePath()
+        {
+            if (!string.IsNullOrEmpty(_logFilePath)) return _logFilePath;
+            string dir = LogDirPath();
+            try
+            {
+                Directory.CreateDirectory(dir);
+                string probe = Path.Combine(dir, ".probe");
+                File.WriteAllText(probe, "ok");
+                File.Delete(probe);
+                _logFilePath = Path.Combine(dir, "app.log");
+                return _logFilePath;
+            }
+            catch
+            {
+                try
+                {
+                    string altDir = Path.Combine(StudioStore.DataDir, "logs");
+                    Directory.CreateDirectory(altDir);
+                    string alt = Path.Combine(altDir, "app.log");
+                    _logFilePath = alt;
+                    return alt;
+                }
+                catch { return Path.Combine(Path.GetTempPath(), "TTTTileStudio", "logs", "app.log"); }
+            }
+        }
+        public static void Log(string s)
+        {
+            if (LogLevel < 3) return;
+            EnqueueLog("[debug] " + s);
+        }
+        public static void WriteBasic(string s)
+        {
+            if (LogLevel < 2) return;
+            EnqueueLog("[basic] " + s);
+        }
+        public static void WriteLog(string s)
+        {
+            if (LogLevel < 1) return;
+            EnqueueLog(s);
+        }
+        public static void WriteAlways(string s)
+        {
+            if (LogLevel < 1) return;
+            if (LogLevel == 1)
+            {
+                string t = s ?? "";
+                bool errLine = t.Contains("失败") || t.Contains("错误") || t.Contains("FAIL") || t.Contains("ERROR=") || t.Contains("异常") || t.Contains("✘") || t.Contains("[crash]");
+                if (!errLine) return;
+            }
+            EnqueueLog(s);
+        }
+        public static void WriteKey(string s)
+        {
+            if (LogLevel < 1) return;
+            EnqueueLog(s);
+        }
+        public static string LogFileFullPath()
+        {
+            try { return LogFilePath(); } catch { return ""; }
+        }
+        private static void EnqueueLog(string s)
+        {
+            try
+            {
+                string line = DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss.fff") + " " + (s ?? "") + "\r\n";
+                lock (_logLock)
+                {
+                    if (_logQueue.Count >= LogQueueMax) _logQueue.Dequeue();
+                    _logQueue.Enqueue(line);
+                    if (_logThread == null)
+                    {
+                        _logThread = new System.Threading.Thread(LogWriterLoop)
+                        {
+                            IsBackground = true,
+                            Name = "TTTLog"
+                        };
+                        AppDomain.CurrentDomain.ProcessExit += (sender, args) => FlushLogs();
+                        _logThread.Start();
+                    }
+                }
+                _logSignal.Set();
+            }
+            catch { }
+        }
+        private static void LogWriterLoop()
+        {
+            var sb = new System.Text.StringBuilder();
+            while (true)
+            {
+                try
+                {
+                    _logSignal.WaitOne(500);
+                    lock (_logLock)
+                    {
+                        while (_logQueue.Count > 0) sb.Append(_logQueue.Dequeue());
+                    }
+                    if (sb.Length > 0)
+                    {
+                        FlushLogText(sb.ToString());
+                        sb.Clear();
+                    }
+                }
+                catch
+                {
+                    try { sb.Clear(); } catch { }
+                }
+            }
+        }
+        public static void FlushLogs()
+        {
+            try
+            {
+                var sb = new System.Text.StringBuilder();
+                lock (_logLock)
+                {
+                    while (_logQueue.Count > 0) sb.Append(_logQueue.Dequeue());
+                }
+                if (sb.Length > 0) FlushLogText(sb.ToString());
+            }
+            catch { }
+        }
+        private static void FlushLogText(string text)
+        {
+            try
+            {
+                lock (_flushLock)
+                {
+                    string path = LogFilePath();
+                    if (_logSize < 0)
+                    {
+                        var fi = new FileInfo(path);
+                        _logSize = fi.Exists ? fi.Length : 0;
+                    }
+                    byte[] bytes = _utf8.GetBytes(text);
+                    if (_logSize > 0 && _logSize + bytes.Length > LogMaxBytes)
+                    {
+                        try { File.Copy(path, path + ".old", true); } catch { }
+                        try { File.WriteAllText(path, "", _utf8); } catch { }
+                        _logSize = 0;
+                    }
+                    using (var fs = new FileStream(path, FileMode.Append, FileAccess.Write, FileShare.ReadWrite))
+                    {
+                        fs.Write(bytes, 0, bytes.Length);
+                    }
+                    _logSize += bytes.Length;
+                }
+            }
+            catch { }
+        }
+        public static void NoWrite(string path, string content, System.Text.Encoding enc = null)
+        {
+            if (string.IsNullOrWhiteSpace(path)) throw new ArgumentException("path");
+            string dir = Path.GetDirectoryName(path);
+            if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
+            File.WriteAllText(path, content ?? "", enc ?? _utf8);
+        }
     }
 }

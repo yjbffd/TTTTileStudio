@@ -3,67 +3,200 @@ using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.Drawing.Imaging;
 using System.IO;
-
 namespace TTTTileStudio
 {
     public static class StaticTiles
     {
-        public static bool WriteForTile(int id, TileEntry t, out string error)
+        public static bool WriteForTile(int id, TileEntry t, out string error, string assetsDir = null, bool? dynamicGroup = null)
         {
             error = null;
             if (t == null) { error = "没有这块磁贴"; return false; }
-
-
-            string sL = FirstNonEmpty(t.StaticLarge, t.Large);
-            string sW = FirstNonEmpty(t.StaticWide, t.Wide, sL);
-            string sM = FirstNonEmpty(t.StaticMedium, t.Medium, sL);
-            string sS = FirstNonEmpty(t.StaticSmall, t.Small, sL);
-
-            string any = FirstNonEmpty(sL, sM, sW, sS, t.StaticLarge, t.StaticMedium, t.StaticWide, t.StaticSmall, t.Large, t.Medium, t.Wide, t.Small);
-            if (string.IsNullOrEmpty(any) || !File.Exists(any))
-            {
-                error = "这块还没有图，静态图保持占位";
-                return false;
-            }
-
+            bool dyn = false;
+            string sL = FirstRealOrEmpty(dyn ? t.Large : t.StaticLarge);
+            string sW = FirstRealOrEmpty(dyn ? t.Wide : t.StaticWide);
+            string sM = FirstRealOrEmpty(dyn ? t.Medium : t.StaticMedium);
+            string sS = FirstRealOrEmpty(dyn ? t.Small : t.StaticSmall);
             try
             {
-                string dir = Path.Combine(StudioPack.PackageDir, "Assets");
+                string dir = string.IsNullOrEmpty(assetsDir) ? Path.Combine(StudioPack.PackageDir, "Assets") : assetsDir;
                 Directory.CreateDirectory(dir);
-
-
-                string smallSrc = FirstNonEmpty(sS, sL, any);
-                WriteOne(Path.Combine(dir, "B" + id + "_44.png"), smallSrc, 44, 44);
-                WriteOne(Path.Combine(dir, "B" + id + "_71.png"), smallSrc, 71, 71);
-
-                string ue;
-                if (!string.IsNullOrEmpty(smallSrc))
-                    AppIcon.WriteUnplatedSet(smallSrc, dir, "B" + id + "_44", out ue);
-
-                WriteOne(Path.Combine(dir, "B" + id + "_150.png"), FirstNonEmpty(sM, sL, any), 150, 150);
-                WriteOne(Path.Combine(dir, "B" + id + "_310.png"), FirstNonEmpty(sL, any), 310, 310);
-                WriteOne(Path.Combine(dir, "B" + id + "_wide.png"), FirstNonEmpty(sW, sL, any), 310, 150);
-
+                string sbErr;
+                if (!WriteSidebar(id, t, dir, out sbErr))
+                {
+                    error = sbErr;
+                    return false;
+                }
+                string any = FirstNonEmpty(sL, sM, sW, sS);
+                if (string.IsNullOrEmpty(any))
+                {
+                    error = "这块还没有图，" + (dyn ? "动态" : "静态") + "图使用空图";
+                    return false;
+                }
+                WriteTilePng(Path.Combine(dir, "B" + id + "_71.png"), sS, 71, 71);
+                WriteTilePng(Path.Combine(dir, "B" + id + "_150.png"), sM, 150, 150);
+                WriteTilePng(Path.Combine(dir, "B" + id + "_310.png"), sL, 310, 310);
+                WriteTilePng(Path.Combine(dir, "B" + id + "_wide.png"), sW, 310, 150);
                 return true;
             }
             catch (Exception ex)
             {
-                error = ex.GetType().Name + "：" + ex.Message;
+                error = "T" + id + "：" + (ex is FileNotFoundException ? "源图缺失 " : "") + ex.Message;
                 return false;
             }
         }
-
+        private static bool WriteSidebar(int id, TileEntry t, string dir, out string error)
+        {
+            error = null;
+            string userSidebar = "";
+            try { userSidebar = (t.SidebarImage ?? "").Trim(); if (userSidebar.Length > 0 && (!File.Exists(userSidebar) || IsPlaceholder(userSidebar))) userSidebar = ""; } catch { userSidebar = ""; }
+            if (t.SidebarBlank)
+            {
+                WriteBytesAtomic(Path.Combine(dir, "B" + id + "_44.png"), MakeTransparentPng(44, 44));
+                WriteEmptyUnplatedSet(dir, "B" + id + "_44");
+                return true;
+            }
+            if (userSidebar.Length > 0)
+            {
+                byte[] p44u = null;
+                try { using (var bmpU = new Bitmap(userSidebar)) using (var resized = new Bitmap(44, 44)) { resized.SetResolution(96, 96); using (var g = Graphics.FromImage(resized)) { g.Clear(Color.Transparent); g.InterpolationMode = InterpolationMode.HighQualityBicubic; g.DrawImage(bmpU, 0, 0, 44, 44); } using (var msU = new MemoryStream()) { resized.Save(msU, ImageFormat.Png); p44u = msU.ToArray(); } } } catch { p44u = null; }
+                if ((p44u == null || p44u.Length == 0)) { try { p44u = AppIcon.IconPng(userSidebar, 44); } catch { } }
+                if (p44u != null && p44u.Length > 0)
+                {
+                    WriteBytesAtomic(Path.Combine(dir, "B" + id + "_44.png"), p44u);
+                    bool _ueOk = false;
+                    try { string _e2; _ueOk = AppIcon.WriteUnplatedSet(userSidebar, dir, "B" + id + "_44", out _e2); } catch { }
+                    if (!_ueOk) WriteEmptyUnplatedSet(dir, "B" + id + "_44");
+                    return true;
+                }
+                error = "侧边栏图片没能写入";
+                return false;
+            }
+            bool sidebarDone = false;
+            string sidebarSrc = "";
+            try
+            {
+                string appSrc = IconSourceOf(t);
+                if (!string.IsNullOrEmpty(appSrc) && (File.Exists(appSrc) || Directory.Exists(appSrc)))
+                    sidebarSrc = appSrc;
+            }
+            catch { }
+            if (sidebarSrc.Length > 0)
+            {
+                try
+                {
+                    byte[] p44 = AppIcon.IconPng(sidebarSrc, 44);
+                    if (p44 != null && p44.Length > 0)
+                    {
+                        WriteBytesAtomic(Path.Combine(dir, "B" + id + "_44.png"), p44);
+                        string ueApp;
+                        if (AppIcon.WriteUnplatedSet(sidebarSrc, dir, "B" + id + "_44", out ueApp))
+                            sidebarDone = true;
+                    }
+                }
+                catch { sidebarDone = false; }
+            }
+            if (!sidebarDone)
+            {
+                WriteBytesAtomic(Path.Combine(dir, "B" + id + "_44.png"), MakeTransparentPng(44, 44));
+                WriteEmptyUnplatedSet(dir, "B" + id + "_44");
+            }
+            return true;
+        }
+        private static string FirstRealOrEmpty(params string[] paths)
+        {
+            foreach (string p in paths)
+            {
+                if (!string.IsNullOrEmpty(p) && !IsPlaceholder(p) && File.Exists(p)) return p;
+            }
+            return "";
+        }
+        private static void WriteTilePng(string dest, string src, int w, int h)
+        {
+            bool hasSrc = !string.IsNullOrEmpty(src) && File.Exists(src);
+            if (!hasSrc)
+            {
+                WriteBytesAtomic(dest, MakeTransparentPng(w, h));
+                return;
+            }
+            using (var bmp = new Bitmap(w, h, PixelFormat.Format32bppArgb))
+            {
+                using (var g = Graphics.FromImage(bmp))
+                {
+                    g.Clear(Color.Transparent);
+                    g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+                    g.PixelOffsetMode = PixelOffsetMode.HighQuality;
+                    if (hasSrc)
+                    {
+                        using (var img = ImageDecode.Load(src))
+                        {
+                            int sw = img.Width, sh = img.Height;
+                            bool hasAlpha = HasTransparentPixel(img);
+                            double k = hasAlpha ? Math.Min((double)w / sw, (double)h / sh)
+                                                : Math.Max((double)w / sw, (double)h / sh);
+                            int dw = (int)Math.Ceiling(sw * k);
+                            int dh = (int)Math.Ceiling(sh * k);
+                            g.DrawImage(img, new Rectangle((w - dw) / 2, (h - dh) / 2, dw, dh));
+                        }
+                    }
+                }
+                string tmp = dest + "." + Environment.ProcessId + "." + Environment.CurrentManagedThreadId + ".tmp";
+                try
+                {
+                    using (var fs = new FileStream(tmp, FileMode.Create, FileAccess.Write, FileShare.Read))
+                        bmp.Save(fs, ImageFormat.Png);
+                    File.Move(tmp, dest, true);
+                }
+                finally
+                {
+                    try { if (File.Exists(tmp)) File.Delete(tmp); } catch { }
+                }
+            }
+            var fi = new FileInfo(dest);
+            if (!fi.Exists || fi.Length == 0) throw new IOException("没有写出 " + Path.GetFileName(dest));
+            using (var chk = ImageDecode.Load(dest))
+            {
+                if (chk.Width != w || chk.Height != h)
+                    throw new IOException(Path.GetFileName(dest) + " 尺寸不对");
+            }
+        }
+        private static void WriteEmptyUnplatedSet(string dir, string baseName)
+        {
+            foreach (int sz in AppIcon.UnplatedSizes)
+            {
+                byte[] png = MakeTransparentPng(sz, sz);
+                foreach (string form in new[] { "_altform-unplated", "_altform-lightunplated" })
+                    WriteBytesAtomic(Path.Combine(dir, baseName + ".targetsize-" + sz + form + ".png"), png);
+            }
+        }
+        private static byte[] MakeTransparentPng(int w, int h)
+        {
+            using (var bmp = new Bitmap(w, h, PixelFormat.Format32bppArgb))
+            using (var ms = new MemoryStream())
+            {
+                bmp.Save(ms, ImageFormat.Png);
+                return ms.ToArray();
+            }
+        }
         public static string IconSourceOf(TileEntry t)
         {
             if (t == null) return "";
-
             string src = (t.IconSrc ?? "").Trim();
-            if (src.Length > 0 && (File.Exists(src) || Directory.Exists(src))) return src;
-
+            if (src.Length > 0 && (File.Exists(src) || Directory.Exists(src)))
+            {
+                if (src.EndsWith(".lnk", StringComparison.OrdinalIgnoreCase))
+                {
+                    try
+                    {
+                        string _tgt = ShortcutResolver.Process(src);
+                        if (!string.IsNullOrEmpty(_tgt) && (File.Exists(_tgt) || Directory.Exists(_tgt))) return _tgt;
+                    }
+                    catch { }
+                }
+                return src;
+            }
             string cmd = (t.Command ?? "").Trim();
             if (cmd.Length == 0) return "";
             if (File.Exists(cmd) || Directory.Exists(cmd)) return cmd;
-
             const string prefix = "steam://rungameid/";
             if (cmd.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
             {
@@ -76,7 +209,6 @@ namespace TTTTileStudio
                     if (!string.IsNullOrEmpty(steam)) return steam;
                 }
             }
-
             int q1 = cmd.IndexOf('"');
             if (q1 >= 0)
             {
@@ -95,7 +227,6 @@ namespace TTTTileStudio
             }
             return "";
         }
-
         private static string FirstNonEmpty(params string[] paths)
         {
             foreach (string p in paths)
@@ -104,59 +235,23 @@ namespace TTTTileStudio
                     return p;
             return "";
         }
-
         private static bool IsPlaceholder(string p)
         {
             return Placeholder.IsFile(p);
         }
-
-        private static void WriteOne(string dest, string src, int w, int h)
+        private static void WriteBytesAtomic(string dest, byte[] bytes)
         {
-            if (string.IsNullOrEmpty(src) || !File.Exists(src)) return;
-
-            using (var img = System.Drawing.Image.FromFile(src))
-            using (var bmp = new Bitmap(w, h, PixelFormat.Format32bppArgb))
+            string tmp = dest + "." + Environment.ProcessId + "." + Environment.CurrentManagedThreadId + ".tmp";
+            try
             {
-                using (var g = Graphics.FromImage(bmp))
-                {
-                    g.Clear(Color.Transparent);
-                    g.InterpolationMode = InterpolationMode.HighQualityBicubic;
-                    g.PixelOffsetMode = PixelOffsetMode.HighQuality;
-
-                    int sw = img.Width, sh = img.Height;
-                    bool hasAlpha = HasTransparentPixel(img);
-                    double k = hasAlpha ? Math.Min((double)w / sw, (double)h / sh)
-                                        : Math.Max((double)w / sw, (double)h / sh);
-                    int dw = (int)Math.Ceiling(sw * k);
-                    int dh = (int)Math.Ceiling(sh * k);
-                    g.DrawImage(img, new Rectangle((w - dw) / 2, (h - dh) / 2, dw, dh));
-                }
-
-                string tmp = dest + "." + Environment.CurrentManagedThreadId + ".tmp";
-                bool copied = false;
-                try
-                {
-                    using (var fs = new FileStream(tmp, FileMode.Create, FileAccess.Write, FileShare.Read))
-                        bmp.Save(fs, ImageFormat.Png);
-                    File.Copy(tmp, dest, true);
-                    copied = true;
-                }
-                catch
-                {
-                    copied = false;
-                }
-                finally
-                {
-                    try { if (File.Exists(tmp)) File.Delete(tmp); } catch { }
-                }
-
-                if (!copied)
-                {
-                    try { bmp.Save(dest, ImageFormat.Png); } catch { }
-                }
+                File.WriteAllBytes(tmp, bytes);
+                File.Move(tmp, dest, true);
+            }
+            finally
+            {
+                try { if (File.Exists(tmp)) File.Delete(tmp); } catch { }
             }
         }
-
         private static bool HasTransparentPixel(System.Drawing.Image image)
         {
             try
@@ -190,52 +285,6 @@ namespace TTTTileStudio
                 finally { full.Dispose(); }
             }
             catch { return false; }
-        }
-
-        private static Bitmap TrimTransparent(System.Drawing.Image image)
-        {
-            Bitmap full = null;
-            try
-            {
-                full = new Bitmap(image.Width, image.Height, PixelFormat.Format32bppArgb);
-                using (var g = Graphics.FromImage(full))
-                {
-                    g.Clear(Color.Transparent);
-                    g.DrawImage(image, new Rectangle(0, 0, image.Width, image.Height));
-                }
-
-                int w = full.Width, h = full.Height;
-                int minX = w, minY = h, maxX = -1, maxY = -1;
-
-                BitmapData bd = full.LockBits(new Rectangle(0, 0, w, h),
-                                              ImageLockMode.ReadOnly, PixelFormat.Format32bppArgb);
-                try
-                {
-                    byte[] buf = new byte[bd.Stride * h];
-                    System.Runtime.InteropServices.Marshal.Copy(bd.Scan0, buf, 0, buf.Length);
-                    for (int y = 0; y < h; y++)
-                    {
-                        int row = y * bd.Stride;
-                        for (int x = 0; x < w; x++)
-                        {
-                            if (buf[row + x * 4 + 3] <= 8) continue;
-                            if (x < minX) minX = x;
-                            if (x > maxX) maxX = x;
-                            if (y < minY) minY = y;
-                            if (y > maxY) maxY = y;
-                        }
-                    }
-                }
-                finally { full.UnlockBits(bd); }
-
-                if (maxX < minX || maxY < minY) return null;
-                if (minX == 0 && minY == 0 && maxX == w - 1 && maxY == h - 1) return null;
-
-                var r = new Rectangle(minX, minY, maxX - minX + 1, maxY - minY + 1);
-                return full.Clone(r, PixelFormat.Format32bppArgb);
-            }
-            catch { return null; }
-            finally { if (full != null) full.Dispose(); }
         }
     }
 }

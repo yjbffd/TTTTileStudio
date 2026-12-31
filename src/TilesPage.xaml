@@ -5,7 +5,6 @@
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     xmlns:local="using:TTTTileStudio"
     Background="{ThemeResource ApplicationPageBackgroundThemeBrush}">
-
     <Grid Padding="40,30,40,40" RowSpacing="20">
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto" />
@@ -13,19 +12,14 @@
             <RowDefinition Height="*" />
             <RowDefinition Height="Auto" />
         </Grid.RowDefinitions>
-
         <TextBlock Grid.Row="0" Text="磁贴管理" FontSize="30" FontWeight="SemiBold" />
-
         <StackPanel Grid.Row="1" Orientation="Horizontal" Spacing="10">
             <Button Content="刷新列表" Click="OnRefreshClick" />
             <Button Content="新建一块磁贴" Style="{StaticResource AccentButtonStyle}" Click="OnNewTileClick" />
-            <Button Content="生成并安装" Click="OnBuildClick" />
             <Button Content="删除选中" Click="OnDeleteClick" />
             <ToggleButton x:Name="BtnAllPlay" MinWidth="112" Padding="18,8" FontSize="13"
                           Checked="OnAllPlayToggled" Unchecked="OnAllPlayToggled" />
-            <TextBlock x:Name="TxtSummary" VerticalAlignment="Center" Opacity="0.7" FontSize="13" />
         </StackPanel>
-
         <ListView Grid.Row="2" x:Name="TileList" SelectionMode="Extended" IsItemClickEnabled="True"
                   ItemClick="OnTileClick" SelectionChanged="OnTileSelectionChanged" BorderThickness="1"
                   BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" CornerRadius="8">
@@ -36,10 +30,8 @@
                             <ColumnDefinition Width="52" />
                             <ColumnDefinition Width="*" />
                             <ColumnDefinition Width="Auto" />
-                            <ColumnDefinition Width="120" />
+                            <ColumnDefinition Width="Auto" />
                         </Grid.ColumnDefinitions>
-
-                        
                         <Border Width="48" Height="48" CornerRadius="4" Background="#22000000">
                             <Grid>
                                 <TextBlock Text="{x:Bind Tag}" FontSize="15" Opacity="0.7"
@@ -48,23 +40,19 @@
                                 <Image Source="{x:Bind Thumb}" Stretch="Uniform" />
                             </Grid>
                         </Border>
-
                         <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="2">
                             <TextBlock Text="{x:Bind Name, Mode=OneWay}" FontWeight="SemiBold" FontSize="14" />
                             <TextBlock Text="{x:Bind CommandLabel}" Opacity="0.55" FontSize="12" />
                         </StackPanel>
-
-                        
-                        <ToggleButton Grid.Column="2" Tag="{x:Bind Id}" MinWidth="72" Padding="12,5" FontSize="12"
-                                      VerticalAlignment="Center" Margin="0,0,12,0"
-                                      Loaded="OnSwitchLoaded" Checked="OnPlayToggled" Unchecked="OnPlayToggled" />
-
+                        <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                            <ToggleButton Tag="{x:Bind Id}" MinWidth="72" Padding="12,5" FontSize="12"
+                                          VerticalAlignment="Center"
+                                          Loaded="OnSwitchLoaded" Checked="OnPlayToggled" Unchecked="OnPlayToggled" Click="OnPlayClicked" />
+                        </StackPanel>
                     </Grid>
                 </DataTemplate>
             </ListView.ItemTemplate>
         </ListView>
-
-        
         <Border Grid.Row="3" Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
                 BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1"
                 CornerRadius="8" Padding="16">
@@ -73,9 +61,8 @@
                     <ColumnDefinition Width="Auto" />
                     <ColumnDefinition Width="*" />
                 </Grid.ColumnDefinitions>
-
                 <Border Width="116" Height="116" CornerRadius="8" Background="#22000000"
-                        VerticalAlignment="Top" Padding="4">
+                        VerticalAlignment="Top" Padding="4" AllowDrop="True" DragOver="OnPreviewDragOver" DragLeave="OnPreviewDragLeave" Drop="OnPreviewDrop">
                     <Grid>
                         <Image x:Name="ImgPreview" Stretch="Uniform" />
                         <TextBlock x:Name="TxtPreviewHint" Text="未选中磁贴" Opacity="0.45" FontSize="12"
@@ -83,25 +70,19 @@
                                    TextWrapping="Wrap" TextAlignment="Center" />
                     </Grid>
                 </Border>
-
                 <StackPanel Grid.Column="1" Spacing="8">
-                    <TextBlock Text="磁贴详情" FontWeight="SemiBold" FontSize="14" />
-
+                    <TextBlock Text="磁贴名字" FontWeight="SemiBold" FontSize="14" TextWrapping="Wrap" />
                     <TextBlock x:Name="TxtCmd" Opacity="0.6" FontSize="12" TextTrimming="CharacterEllipsis"
                                Text="启动目标：—" />
-
                     <StackPanel Orientation="Horizontal" Spacing="8">
-                        <TextBlock Text="磁贴名字" VerticalAlignment="Center" FontSize="13" />
                         <TextBox x:Name="TxtName" Width="220" PlaceholderText="磁贴名称" />
                         <Button x:Name="BtnRename" Content="改名" Click="OnRenameClick" IsEnabled="False" />
                     </StackPanel>
-
                     <StackPanel Orientation="Horizontal" Spacing="8">
                         <Button x:Name="BtnPickImage" Content="选择图片…" Click="OnPickImageClick" IsEnabled="False" />
                         <Button x:Name="BtnAppIcon" Content="用程序图标" Click="OnUseAppIconClick" IsEnabled="False" />
-                        <Button x:Name="BtnPush" Content="推送到磁贴" Click="OnPushClick" IsEnabled="False" />
+                        <Button x:Name="BtnPushEmpty" Content="侧栏空图" Click="OnPushEmptyClick" />
                     </StackPanel>
-
                     <TextBlock x:Name="TxtStatus" FontSize="12" Opacity="0.8" TextWrapping="Wrap" />
                 </StackPanel>
             </Grid>

@@ -5,15 +5,12 @@ using System.Drawing.Drawing2D;
 using System.Drawing.Imaging;
 using System.IO;
 using System.Runtime.InteropServices;
-
 namespace TTTTileStudio
 {
     public static class AppIcon
     {
-
         public const float DefaultSquareRatio = 0.72f;
         public const float DefaultWideRatio = 0.85f;
-
         public static bool GenerateForTile(string sourcePath, string outDir,
                                            out string squarePath, out string widePath,
                                            double iconRatio = 0, string bgHex = "")
@@ -25,29 +22,16 @@ namespace TTTTileStudio
                 if (string.IsNullOrWhiteSpace(sourcePath)) return false;
                 if (!File.Exists(sourcePath) && !Directory.Exists(sourcePath)) return false;
                 Directory.CreateDirectory(outDir);
-
                 var icon = GetIcon(sourcePath);
                 if (icon == null) return false;
                 {
-
                     Color? baseColor = BaseColorOf(icon, bgHex);
-                    string stamp = DateTime.Now.ToString("yyyyMMdd_HHmmss_fff");
-
-                    try
-                    {
-                        foreach (string old in Directory.GetFiles(outDir, "appicon_*.png"))
-                        { try { File.Delete(old); } catch { } }
-                    }
-                    catch { }
-
-                    string sq = Path.Combine(outDir, "appicon_sq_" + stamp + ".png");
-                    string wd = Path.Combine(outDir, "appicon_wide_" + stamp + ".png");
-
+                    string sq = Path.Combine(outDir, "appicon_sq" + ".png");
+                    string wd = Path.Combine(outDir, "appicon_wide" + ".png");
                     float sqRatio = iconRatio > 0.05 ? (float)Math.Min(1.0, iconRatio) : DefaultSquareRatio;
                     float wdRatio = iconRatio > 0.05 ? (float)Math.Min(1.0, iconRatio) : DefaultWideRatio;
                     Compose(icon, baseColor, 620, 620, sqRatio, sq);
                     Compose(icon, baseColor, 620, 300, wdRatio, wd);
-
                     if (!File.Exists(sq) || !File.Exists(wd)) return false;
                     squarePath = sq;
                     widePath = wd;
@@ -59,7 +43,6 @@ namespace TTTTileStudio
                 return false;
             }
         }
-
         public static bool WriteSolid(string outDir, string bg, string sourcePath,
                                       out string squarePath, out string widePath)
         {
@@ -68,20 +51,16 @@ namespace TTTTileStudio
             try
             {
                 if (string.IsNullOrWhiteSpace(bg)) return false;
-
                 Color color;
                 if (!TrySolidColor(bg, sourcePath, out color)) return false;
-
                 return WritePlain(outDir, color, out squarePath, out widePath);
             }
             catch { return false; }
         }
-
         private static bool TrySolidColor(string bg, string sourcePath, out Color color)
         {
             color = Color.Transparent;
             if (string.IsNullOrWhiteSpace(bg)) return false;
-
             if (bg.Equals("auto", StringComparison.OrdinalIgnoreCase))
             {
                 var icon = string.IsNullOrWhiteSpace(sourcePath) ? null : GetIcon(sourcePath);
@@ -90,15 +69,12 @@ namespace TTTTileStudio
                 return true;
             }
             color = ParseHex(bg, Color.Transparent);
-
             return color.A != 0;
         }
-
         public static bool WriteBlank(string outDir, out string squarePath, out string widePath)
         {
             return WritePlain(outDir, Color.Transparent, out squarePath, out widePath);
         }
-
         private static bool WritePlain(string outDir, Color color,
                                        out string squarePath, out string widePath)
         {
@@ -107,19 +83,10 @@ namespace TTTTileStudio
             try
             {
                 Directory.CreateDirectory(outDir);
-                try
-                {
-                    foreach (string old in Directory.GetFiles(outDir, "solid_*.png"))
-                    { try { File.Delete(old); } catch { } }
-                }
-                catch { }
-
-                string stamp = DateTime.Now.ToString("yyyyMMdd_HHmmss_fff");
-                string sq = Path.Combine(outDir, "solid_sq_" + stamp + ".png");
-                string wd = Path.Combine(outDir, "solid_wide_" + stamp + ".png");
+                                string sq = Path.Combine(outDir, "solid_sq" + ".png");
+                string wd = Path.Combine(outDir, "solid_wide" + ".png");
                 FillSolid(sq, 620, 620, color);
                 FillSolid(wd, 620, 300, color);
-
                 if (!File.Exists(sq) || !File.Exists(wd)) return false;
                 squarePath = sq;
                 widePath = wd;
@@ -127,7 +94,6 @@ namespace TTTTileStudio
             }
             catch { return false; }
         }
-
         public static bool IsSolidPath(string path)
         {
             if (string.IsNullOrEmpty(path)) return false;
@@ -137,25 +103,29 @@ namespace TTTTileStudio
             }
             catch { return false; }
         }
-
         private static void FillSolid(string dest, int w, int h, Color color)
         {
             using (var canvas = new Bitmap(w, h, PixelFormat.Format32bppArgb))
             {
                 using (var g = Graphics.FromImage(canvas)) g.Clear(color);
-
-                string tmp = dest + ".tmp";
+                string tmp = dest + "." + Environment.CurrentManagedThreadId + ".tmp";
                 canvas.Save(tmp, ImageFormat.Png);
-                try { File.Copy(tmp, dest, true); } catch { }
-                try { File.Delete(tmp); } catch { }
+                File.Move(tmp, dest, true);
             }
         }
-
-        [ThreadStatic]
-        private static Bitmap _cachedIcon;
-        [ThreadStatic]
-        private static string _cachedSource;
-
+        private sealed class CachedIconEntry
+        {
+            public Bitmap Icon;
+            public Bitmap Trimmed;
+            public bool TrimmedComputed;
+            public Color AutoColor;
+            public bool AutoColorComputed;
+            public long LastUsedTicks;
+        }
+        private static readonly object _iconCacheLock = new object();
+        private static readonly Dictionary<string, CachedIconEntry> _iconCache =
+            new Dictionary<string, CachedIconEntry>(StringComparer.OrdinalIgnoreCase);
+        private const int MaxIconCacheEntries = 16;
         private static string IconFingerprint(string source)
         {
             try
@@ -166,36 +136,106 @@ namespace TTTTileStudio
             }
             catch { return ""; }
         }
-
-        private static Bitmap GetIcon(string source)
+        private static CachedIconEntry GetCachedEntry(string source)
         {
             string key = (source ?? "") + "|" + IconFingerprint(source);
-            if (_cachedIcon != null && string.Equals(_cachedSource, key, StringComparison.OrdinalIgnoreCase))
-                return _cachedIcon;
-
-            Bitmap fresh = null;
-
-            string ext = "";
-            try { ext = Path.GetExtension(source ?? "").ToLowerInvariant(); } catch { }
-            if (ext == ".png" || ext == ".jpg" || ext == ".jpeg" || ext == ".bmp" || ext == ".gif" || ext == ".webp")
+            lock (_iconCacheLock)
             {
-                try { fresh = new Bitmap(source); } catch { }
+                CachedIconEntry hit;
+                if (_iconCache.TryGetValue(key, out hit) && hit != null && hit.Icon != null)
+                {
+                    hit.LastUsedTicks = DateTime.UtcNow.Ticks;
+                    return hit;
+                }
+            }
+            Bitmap fresh = null;
+            if (ImageDecode.IsImageExt(source))
+            {
+                try { fresh = ImageDecode.Load(source); } catch { fresh = null; }
             }
             if (fresh == null) fresh = LoadShellIcon(source);
-
-            if (_cachedIcon != null) { try { _cachedIcon.Dispose(); } catch { } }
-            _cachedIcon = fresh;
-            _cachedSource = key;
-            return fresh;
+            if (fresh == null) return null;
+            Bitmap trimmed = TrimAlpha(fresh);
+            var entry = new CachedIconEntry
+            {
+                Icon = fresh,
+                Trimmed = trimmed,
+                TrimmedComputed = true,
+                LastUsedTicks = DateTime.UtcNow.Ticks
+            };
+            lock (_iconCacheLock)
+            {
+                CachedIconEntry existing;
+                if (_iconCache.TryGetValue(key, out existing) && existing != null && existing.Icon != null)
+                {
+                    try { entry.Icon.Dispose(); } catch { }
+                    try { if (entry.Trimmed != null) entry.Trimmed.Dispose(); } catch { }
+                    existing.LastUsedTicks = DateTime.UtcNow.Ticks;
+                    return existing;
+                }
+                if (_iconCache.Count >= MaxIconCacheEntries)
+                {
+                    string oldestKey = null;
+                    long oldestTicks = long.MaxValue;
+                    foreach (var kv in _iconCache)
+                    {
+                        if (kv.Value.LastUsedTicks < oldestTicks)
+                        {
+                            oldestTicks = kv.Value.LastUsedTicks;
+                            oldestKey = kv.Key;
+                        }
+                    }
+                    if (oldestKey != null)
+                    {
+                        _iconCache.Remove(oldestKey);
+                    }
+                }
+                _iconCache[key] = entry;
+                return entry;
+            }
         }
-
+        private static Bitmap GetIcon(string source)
+        {
+            var e = GetCachedEntry(source);
+            return e != null ? e.Icon : null;
+        }
+        private static CachedIconEntry CloneEntry(CachedIconEntry e)
+        {
+            if (e == null || e.Icon == null) return null;
+            var c = new CachedIconEntry
+            {
+                Icon = new Bitmap(e.Icon),
+                TrimmedComputed = e.TrimmedComputed,
+                AutoColorComputed = e.AutoColorComputed,
+                AutoColor = e.AutoColor,
+                LastUsedTicks = e.LastUsedTicks
+            };
+            if (e.Trimmed != null) c.Trimmed = new Bitmap(e.Trimmed);
+            return c;
+        }
+        private static Color GetAutoColor(CachedIconEntry entry)
+        {
+            if (entry == null || entry.Icon == null) return Color.FromArgb(0x2B, 0x2B, 0x31);
+            lock (_iconCacheLock)
+            {
+                if (entry.AutoColorComputed) return entry.AutoColor;
+                entry.AutoColor = PickBaseColor(entry.Icon);
+                entry.AutoColorComputed = true;
+                return entry.AutoColor;
+            }
+        }
+        private static Color? BaseColorOf(CachedIconEntry entry, string bg)
+        {
+            if (string.IsNullOrWhiteSpace(bg)) return null;
+            if (bg.Equals("auto", StringComparison.OrdinalIgnoreCase)) return GetAutoColor(entry);
+            return ParseHex(bg, Color.Transparent);
+        }
         private static Color? BaseColorOf(Bitmap icon, string bg)
         {
             if (string.IsNullOrWhiteSpace(bg)) return null;
             if (bg.Equals("auto", StringComparison.OrdinalIgnoreCase)) return PickBaseColor(icon);
             return ParseHex(bg, Color.Transparent);
         }
-
         public static bool ComposePreview(string sourcePath, double ratio, string bg,
                                           out byte[] square, out byte[] wide)
         {
@@ -218,7 +258,6 @@ namespace TTTTileStudio
             }
             catch { return false; }
         }
-
         public static bool ComposeSolidPreview(string bg, string sourcePath,
                                                out byte[] square, out byte[] wide)
         {
@@ -228,7 +267,6 @@ namespace TTTTileStudio
             {
                 Color color;
                 if (!TrySolidColor(bg, sourcePath, out color)) return false;
-
                 using (var sq = new Bitmap(620, 620, PixelFormat.Format32bppArgb))
                 using (var wd = new Bitmap(620, 300, PixelFormat.Format32bppArgb))
                 {
@@ -241,12 +279,10 @@ namespace TTTTileStudio
             }
             catch { return false; }
         }
-
         private static float Ratio(double r, float dflt)
         {
             return r > 0.05 ? (float)Math.Min(1.0, r) : dflt;
         }
-
         public static bool GeneratePerSize(string sourcePath, string outDir,
                                            double rLarge, double rWide, double rMedium, double rSmall,
                                            out string pLarge, out string pWide, out string pMedium, out string pSmall,
@@ -256,11 +292,20 @@ namespace TTTTileStudio
                                    out pLarge, out pWide, out pMedium, out pSmall,
                                    bgHex, bgHex, bgHex, bgHex);
         }
-
         public static bool GeneratePerSize(string sourcePath, string outDir,
                                            double rLarge, double rWide, double rMedium, double rSmall,
                                            out string pLarge, out string pWide, out string pMedium, out string pSmall,
                                            string bgLarge, string bgWide, string bgMedium, string bgSmall)
+        {
+            return GeneratePerSize(sourcePath, outDir, rLarge, rWide, rMedium, rSmall,
+                                   out pLarge, out pWide, out pMedium, out pSmall,
+                                   bgLarge, bgWide, bgMedium, bgSmall, "");
+        }
+        public static bool GeneratePerSize(string sourcePath, string outDir,
+                                           double rLarge, double rWide, double rMedium, double rSmall,
+                                           out string pLarge, out string pWide, out string pMedium, out string pSmall,
+                                           string bgLarge, string bgWide, string bgMedium, string bgSmall,
+                                           string onlySize)
         {
             pLarge = ""; pWide = ""; pMedium = ""; pSmall = "";
             try
@@ -268,51 +313,58 @@ namespace TTTTileStudio
                 if (string.IsNullOrWhiteSpace(sourcePath)) return false;
                 if (!File.Exists(sourcePath) && !Directory.Exists(sourcePath)) return false;
                 Directory.CreateDirectory(outDir);
-
-                var icon = GetIcon(sourcePath);
-                if (icon == null) return false;
-
-                string stamp = DateTime.Now.ToString("yyyyMMdd_HHmmss_fff");
-
-                try
+                var entry = GetCachedEntry(sourcePath);
+                if (entry == null || entry.Icon == null) return false;
+                var drawIcon = entry.Trimmed ?? entry.Icon;
+                                string only = (onlySize ?? "").Trim().ToLowerInvariant();
+                bool all = only.Length == 0;
+                string l = "", w = "", m = "", s = "";
+                if (all || only == "large")
                 {
-                    foreach (string old in Directory.GetFiles(outDir, "appicon_*.png"))
-                    { try { File.Delete(old); } catch { } }
+                    l = Path.Combine(outDir, "appicon_large" + ".png");
+                    ComposePreTrimmed(drawIcon, BaseColorOf(entry, bgLarge), 620, 620, Ratio(rLarge, DefaultSquareRatio), l);
+                    if (!File.Exists(l)) return false;
                 }
-                catch { }
-
-                string l = Path.Combine(outDir, "appicon_large_" + stamp + ".png");
-                string w = Path.Combine(outDir, "appicon_wide_" + stamp + ".png");
-                string m = Path.Combine(outDir, "appicon_medium_" + stamp + ".png");
-                string s = Path.Combine(outDir, "appicon_small_" + stamp + ".png");
-
-                Compose(icon, BaseColorOf(icon, bgLarge), 620, 620, Ratio(rLarge, DefaultSquareRatio), l);
-                Compose(icon, BaseColorOf(icon, bgWide), 620, 300, Ratio(rWide, DefaultWideRatio), w);
-                Compose(icon, BaseColorOf(icon, bgMedium), 620, 620, Ratio(rMedium, DefaultSquareRatio), m);
-                Compose(icon, BaseColorOf(icon, bgSmall), 620, 620, Ratio(rSmall, DefaultSquareRatio), s);
-
-                if (!File.Exists(l) || !File.Exists(w) || !File.Exists(m) || !File.Exists(s)) return false;
-
+                if (all || only == "wide")
+                {
+                    w = Path.Combine(outDir, "appicon_wide" + ".png");
+                    ComposePreTrimmed(drawIcon, BaseColorOf(entry, bgWide), 620, 300, Ratio(rWide, DefaultWideRatio), w);
+                    if (!File.Exists(w)) return false;
+                }
+                if (all || only == "medium")
+                {
+                    m = Path.Combine(outDir, "appicon_medium" + ".png");
+                    ComposePreTrimmed(drawIcon, BaseColorOf(entry, bgMedium), 620, 620, Ratio(rMedium, DefaultSquareRatio), m);
+                    if (!File.Exists(m)) return false;
+                }
+                if (all || only == "small")
+                {
+                    s = Path.Combine(outDir, "appicon_small" + ".png");
+                    ComposePreTrimmed(drawIcon, BaseColorOf(entry, bgSmall), 620, 620, Ratio(rSmall, DefaultSquareRatio), s);
+                    if (!File.Exists(s)) return false;
+                }
+                if (all && (l.Length == 0 || w.Length == 0 || m.Length == 0 || s.Length == 0)) return false;
                 pLarge = l; pWide = w; pMedium = m; pSmall = s;
                 return true;
             }
             catch { return false; }
         }
-
         public static byte[] ComposePreviewOne(string sourcePath, double ratio, string bg, bool wide)
         {
             try
             {
-                var icon = GetIcon(sourcePath);
-                if (icon == null) return null;
-                Color? color = BaseColorOf(icon, bg);
+                var entry = GetCachedEntry(sourcePath);
+                if (entry == null || entry.Icon == null) return null;
+                Color? color = BaseColorOf(entry, bg);
                 float r = Ratio(ratio, wide ? DefaultWideRatio : DefaultSquareRatio);
-                using (var b = DrawTile(icon, color, 310, wide ? 150 : 310, r))
-                    return ToPng(b);
+                lock (_iconCacheLock)
+                {
+                    using (var b = DrawTilePreTrimmed(entry.Trimmed ?? entry.Icon, color, 310, wide ? 150 : 310, r))
+                        return ToPng(b);
+                }
             }
             catch { return null; }
         }
-
         private static byte[] ToPng(Bitmap bmp)
         {
             using (var ms = new MemoryStream())
@@ -321,11 +373,9 @@ namespace TTTTileStudio
                 return ms.ToArray();
             }
         }
-
         public static void WriteIcon(string imagePath, string icoPath)
         {
-
-            using (var src = new Bitmap(imagePath))
+            using (var src = ImageDecode.Load(imagePath))
             {
                 int[] sizes = { 16, 32, 48, 64, 128, 256 };
                 var frames = new List<byte[]>();
@@ -345,7 +395,6 @@ namespace TTTTileStudio
                         frames.Add(ToPng(bmp));
                     }
                 }
-
                 Directory.CreateDirectory(Path.GetDirectoryName(icoPath));
                 using (var fs = new FileStream(icoPath, FileMode.Create, FileAccess.Write))
                 using (var w = new BinaryWriter(fs))
@@ -371,10 +420,8 @@ namespace TTTTileStudio
                 }
             }
         }
-
         private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, byte[]> _iconPngCache
             = new System.Collections.Concurrent.ConcurrentDictionary<string, byte[]>();
-
         public static byte[] IconPng(string path, int size)
         {
             if (size <= 0) size = 32;
@@ -398,14 +445,12 @@ namespace TTTTileStudio
             }
             return result;
         }
-
         private static byte[] IconPngCore(string path, int size)
         {
             try
             {
                 Bitmap icon = null;
                 bool ownIcon = false;
-
                 if (!string.IsNullOrEmpty(path) &&
                     path.EndsWith(".ico", StringComparison.OrdinalIgnoreCase) && File.Exists(path))
                 {
@@ -418,51 +463,57 @@ namespace TTTTileStudio
                     }
                     catch { icon = null; ownIcon = false; }
                 }
+                Bitmap trimmed = null;
+                bool ownTrimmed = false;
                 if (icon == null)
                 {
-                    icon = GetIcon(path);
-                    ownIcon = false;
+                    var entry = CloneEntry(GetCachedEntry(path));
+                    if (entry != null)
+                    {
+                        icon = entry.Icon;
+                        trimmed = entry.Trimmed;
+                    }
+                    ownIcon = entry != null;
+                    ownTrimmed = entry != null && entry.Trimmed != null;
+                }
+                else if (size <= 96)
+                {
+                    trimmed = TrimAlpha(icon);
+                    ownTrimmed = trimmed != null;
                 }
                 if (icon == null) return null;
                 if (size <= 0) size = 32;
                 byte[] png;
-                Bitmap use = icon;
-                Bitmap trimmed = null;
-                if (size <= 96)
+                Bitmap use = (size <= 96 && trimmed != null) ? trimmed : icon;
+                lock (_iconCacheLock)
                 {
-                    trimmed = TrimAlpha(icon);
-                    if (trimmed != null) use = trimmed;
+                    png = ScaleToPng(use, size);
                 }
-                using (var small = new Bitmap(size, size, PixelFormat.Format32bppArgb))
-                {
-                    small.SetResolution(96, 96);
-                    using (var g = Graphics.FromImage(small))
-                    {
-                        g.Clear(Color.Transparent);
-                        g.InterpolationMode = InterpolationMode.HighQualityBicubic;
-                        g.PixelOffsetMode = PixelOffsetMode.HighQuality;
-                        double k = Math.Min((double)size / use.Width, (double)size / use.Height);
-                        int dw = Math.Max(1, (int)Math.Round(use.Width * k));
-                        int dh = Math.Max(1, (int)Math.Round(use.Height * k));
-                        g.DrawImage(use, new Rectangle((size - dw) / 2, (size - dh) / 2, dw, dh));
-                    }
-                    png = ToPng(small);
-                }
-                if (trimmed != null) trimmed.Dispose();
+                if (ownTrimmed && trimmed != null) trimmed.Dispose();
                 if (ownIcon) icon.Dispose();
                 return png;
             }
             catch { return null; }
         }
-
+        private static void WriteBytesAtomic(string dest, byte[] bytes)
+        {
+            string tmp = dest + "." + Environment.ProcessId + "." + Environment.CurrentManagedThreadId + ".tmp";
+            try
+            {
+                File.WriteAllBytes(tmp, bytes);
+                File.Move(tmp, dest, true);
+            }
+            finally
+            {
+                try { if (File.Exists(tmp)) File.Delete(tmp); } catch { }
+            }
+        }
         public static readonly int[] UnplatedSizes = { 16, 20, 24, 30, 32, 36, 40, 48, 60, 64, 72, 80, 96, 256 };
-
         public static bool WriteUnplatedSet(string sourcePath, string outDir, string baseName, out string error)
         {
             error = null;
             if (string.IsNullOrWhiteSpace(sourcePath) || string.IsNullOrEmpty(baseName)) return false;
             if (!File.Exists(sourcePath) && !Directory.Exists(sourcePath)) return false;
-
             try
             {
                 Directory.CreateDirectory(outDir);
@@ -479,27 +530,44 @@ namespace TTTTileStudio
                     }
                     catch { icon = null; ownIcon = false; }
                 }
-                if (icon == null) { icon = GetIcon(sourcePath); ownIcon = false; }
-                if (icon == null) { error = "取不到图标"; return false; }
-
                 Bitmap trimmed = null;
-                try
+                bool ownTrimmed = false;
+                if (icon == null)
+                {
+                    var entry = CloneEntry(GetCachedEntry(sourcePath));
+                    if (entry != null)
+                    {
+                        icon = entry.Icon;
+                        trimmed = entry.Trimmed;
+                    }
+                    ownIcon = entry != null;
+                    ownTrimmed = entry != null && entry.Trimmed != null;
+                }
+                else
                 {
                     trimmed = TrimAlpha(icon);
+                    ownTrimmed = trimmed != null;
+                }
+                if (icon == null) { error = "取不到图标"; return false; }
+                try
+                {
                     bool any = false;
                     foreach (int s in UnplatedSizes)
                     {
                         Bitmap use = (s <= 96 && trimmed != null) ? trimmed : icon;
-                        byte[] png = ScaleToPng(use, s);
+                        byte[] png;
+                        lock (_iconCacheLock)
+                        {
+                            png = ScaleToPng(use, s);
+                        }
                         if (png == null || png.Length == 0) continue;
-
                         foreach (string form in new[] { "_altform-unplated", "_altform-lightunplated" })
                         {
                             string dest = Path.Combine(outDir,
                                 baseName + ".targetsize-" + s + form + ".png");
                             try
                             {
-                                File.WriteAllBytes(dest, png);
+                                WriteBytesAtomic(dest, png);
                                 any = true;
                             }
                             catch { }
@@ -510,7 +578,7 @@ namespace TTTTileStudio
                 }
                 finally
                 {
-                    if (trimmed != null) trimmed.Dispose();
+                    if (ownTrimmed && trimmed != null) trimmed.Dispose();
                     if (ownIcon) icon.Dispose();
                 }
             }
@@ -520,7 +588,6 @@ namespace TTTTileStudio
                 return false;
             }
         }
-
         private static byte[] ScaleToPng(Bitmap use, int size)
         {
             if (use == null) return null;
@@ -545,16 +612,12 @@ namespace TTTTileStudio
             }
             catch { return null; }
         }
-
         private static Bitmap LoadShellIcon(string path)
         {
             IntPtr hIcon = ExtractFromImageList(path, SHIL_JUMBO);
             if (hIcon == IntPtr.Zero) hIcon = ExtractFromImageList(path, SHIL_EXTRALARGE);
-
             if (hIcon == IntPtr.Zero) hIcon = ExtractFromFileInfo(path);
-
             if (hIcon == IntPtr.Zero) return null;
-
             Bitmap bmp = null;
             try
             {
@@ -575,7 +638,6 @@ namespace TTTTileStudio
             }
             finally { DestroyIcon(hIcon); }
         }
-
         private static int IconSize(IntPtr hIcon)
         {
             var ii = new ICONINFO();
@@ -592,7 +654,6 @@ namespace TTTTileStudio
                 if (ii.hbmColor != IntPtr.Zero) DeleteObject(ii.hbmColor);
             }
         }
-
         private static IntPtr ExtractFromImageList(string path, int imageListType)
         {
             try
@@ -601,11 +662,9 @@ namespace TTTTileStudio
                 uint flags = SHGFI_SYSICONINDEX;
                 SHGetFileInfo(path, 0, ref info, (uint)Marshal.SizeOf(typeof(SHFILEINFO)), flags);
                 if (info.iIcon <= 0) return IntPtr.Zero;
-
                 Guid iid = typeof(IImageList).GUID;
                 IImageList list;
                 if (SHGetImageList(imageListType, ref iid, out list) != 0 || list == null) return IntPtr.Zero;
-
                 IntPtr hIcon = IntPtr.Zero;
                 int hr = list.GetIcon(info.iIcon, ILD_TRANSPARENT, ref hIcon);
                 Marshal.ReleaseComObject(list);
@@ -613,7 +672,6 @@ namespace TTTTileStudio
             }
             catch { return IntPtr.Zero; }
         }
-
         private static IntPtr ExtractFromFileInfo(string path)
         {
             try
@@ -625,7 +683,6 @@ namespace TTTTileStudio
             }
             catch { return IntPtr.Zero; }
         }
-
         private static Color PickBaseColor(Bitmap icon)
         {
             var fallback = Color.FromArgb(0x2B, 0x2B, 0x31);
@@ -638,12 +695,10 @@ namespace TTTTileStudio
                 {
                     byte[] buf = new byte[bd.Stride * icon.Height];
                     Marshal.Copy(bd.Scan0, buf, 0, buf.Length);
-
                     var count = new Dictionary<int, int>();
                     var sumR = new Dictionary<int, long>();
                     var sumG = new Dictionary<int, long>();
                     var sumB = new Dictionary<int, long>();
-
                     int step = Math.Max(1, Math.Min(icon.Width, icon.Height) / 128);
                     for (int y = 0; y < icon.Height; y += step)
                     {
@@ -653,7 +708,6 @@ namespace TTTTileStudio
                             int p = row + x * 4;
                             byte b = buf[p], g = buf[p + 1], r = buf[p + 2], a = buf[p + 3];
                             if (a < 200) continue;
-
                             int key = ((r >> 3) << 10) | ((g >> 3) << 5) | (b >> 3);
                             int c;
                             count.TryGetValue(key, out c);
@@ -664,27 +718,22 @@ namespace TTTTileStudio
                             sumB.TryGetValue(key, out s); sumB[key] = s + b;
                         }
                     }
-
                     int best = -1, bestCount = 0;
                     foreach (var kv in count)
                         if (kv.Value > bestCount) { bestCount = kv.Value; best = kv.Key; }
                     if (best < 0 || bestCount < 4) return fallback;
-
                     int n = count[best];
                     var col = Color.FromArgb(
                         (int)(sumR[best] / n), (int)(sumG[best] / n), (int)(sumB[best] / n));
-
                     return Adjust(col);
                 }
                 finally { icon.UnlockBits(bd); }
             }
             catch { return fallback; }
         }
-
         private static Color Adjust(Color c)
         {
             double lum = (0.299 * c.R + 0.587 * c.G + 0.114 * c.B) / 255.0;
-
             if (lum > 0.72)
                 return Scale(c, 0.42);
             if (lum < 0.14)
@@ -692,7 +741,6 @@ namespace TTTTileStudio
             if (lum > 0.55) return Scale(c, 0.72);
             return c;
         }
-
         private static Color Scale(Color c, double k)
         {
             int r = Clamp((int)Math.Round(c.R * k));
@@ -700,9 +748,7 @@ namespace TTTTileStudio
             int b = Clamp((int)Math.Round(c.B * k));
             return Color.FromArgb(r, g, b);
         }
-
         private static int Clamp(int v) { return v < 0 ? 0 : (v > 255 ? 255 : v); }
-
         private static Bitmap DrawTile(Bitmap icon, Color? baseColor, int w, int h, float iconRatio)
         {
             var canvas = new Bitmap(w, h, PixelFormat.Format32bppArgb);
@@ -712,7 +758,6 @@ namespace TTTTileStudio
                 g.InterpolationMode = InterpolationMode.HighQualityBicubic;
                 g.PixelOffsetMode = PixelOffsetMode.HighQuality;
                 g.CompositingQuality = CompositingQuality.HighQuality;
-
                 if (baseColor.HasValue)
                 {
                     Color top = Scale(baseColor.Value, 1.18);
@@ -721,15 +766,12 @@ namespace TTTTileStudio
                         new Rectangle(0, 0, w, h), top, bottom, LinearGradientMode.Vertical))
                         g.FillRectangle(brush, 0, 0, w, h);
                 }
-
                 Bitmap use = icon;
                 Bitmap trimmed = null;
                 try
                 {
-
                     trimmed = TrimAlpha(icon);
                     if (trimmed != null) use = trimmed;
-
                     int box = (int)(Math.Min(w, h) * iconRatio);
                     if (box < 8) box = 8;
                     double k = Math.Min((double)box / use.Width, (double)box / use.Height);
@@ -741,7 +783,6 @@ namespace TTTTileStudio
             }
             return canvas;
         }
-
         private static Bitmap TrimAlpha(Bitmap b)
         {
             try
@@ -755,7 +796,6 @@ namespace TTTTileStudio
                         g.Clear(Color.Transparent);
                         g.DrawImage(b, new Rectangle(0, 0, w, h));
                     }
-
                     int minX = w, minY = h, maxX = -1, maxY = -1;
                     BitmapData bd = full.LockBits(new Rectangle(0, 0, w, h),
                                                   ImageLockMode.ReadOnly, PixelFormat.Format32bppArgb);
@@ -777,10 +817,8 @@ namespace TTTTileStudio
                         }
                     }
                     finally { full.UnlockBits(bd); }
-
                     if (maxX < minX || maxY < minY) { full.Dispose(); return null; }
                     if (minX == 0 && minY == 0 && maxX == w - 1 && maxY == h - 1) { full.Dispose(); return null; }
-
                     var r = new Rectangle(minX, minY, maxX - minX + 1, maxY - minY + 1);
                     Bitmap result = full.Clone(r, PixelFormat.Format32bppArgb);
                     full.Dispose();
@@ -790,27 +828,57 @@ namespace TTTTileStudio
             }
             catch { return null; }
         }
-
+        private static Bitmap DrawTilePreTrimmed(Bitmap use, Color? baseColor, int w, int h, float iconRatio)
+        {
+            var canvas = new Bitmap(w, h, PixelFormat.Format32bppArgb);
+            using (var g = Graphics.FromImage(canvas))
+            {
+                g.SmoothingMode = SmoothingMode.AntiAlias;
+                g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+                g.PixelOffsetMode = PixelOffsetMode.HighQuality;
+                g.CompositingQuality = CompositingQuality.HighQuality;
+                if (baseColor.HasValue)
+                {
+                    Color top = Scale(baseColor.Value, 1.18);
+                    Color bottom = Scale(baseColor.Value, 0.82);
+                    using (var brush = new LinearGradientBrush(
+                        new Rectangle(0, 0, w, h), top, bottom, LinearGradientMode.Vertical))
+                        g.FillRectangle(brush, 0, 0, w, h);
+                }
+                int box = (int)(Math.Min(w, h) * iconRatio);
+                if (box < 8) box = 8;
+                double k = Math.Min((double)box / use.Width, (double)box / use.Height);
+                int dw = Math.Max(1, (int)Math.Round(use.Width * k));
+                int dh = Math.Max(1, (int)Math.Round(use.Height * k));
+                g.DrawImage(use, new Rectangle((w - dw) / 2, (h - dh) / 2, dw, dh));
+            }
+            return canvas;
+        }
+        private static void ComposePreTrimmed(Bitmap use, Color? baseColor, int w, int h, float iconRatio, string dest)
+        {
+            Bitmap canvas;
+            lock (_iconCacheLock)
+            {
+                canvas = DrawTilePreTrimmed(use, baseColor, w, h, iconRatio);
+            }
+            using (canvas)
+            {
+                string tmp = dest + "." + Environment.CurrentManagedThreadId + ".tmp";
+                using (var fs = new FileStream(tmp, FileMode.Create, FileAccess.Write, FileShare.None))
+                    canvas.Save(fs, ImageFormat.Png);
+                File.Move(tmp, dest, true);
+            }
+        }
         private static void Compose(Bitmap icon, Color? baseColor, int w, int h, float iconRatio, string dest)
         {
             using (var canvas = DrawTile(icon, baseColor, w, h, iconRatio))
             {
-
-                string tmp = dest + ".tmp";
-                try
-                {
-                    using (var fs = new FileStream(tmp, FileMode.Create, FileAccess.Write, FileShare.None))
-                        canvas.Save(fs, ImageFormat.Png);
-                    File.Copy(tmp, dest, true);
-                    try { File.Delete(tmp); } catch { }
-                }
-                catch
-                {
-                    try { canvas.Save(dest, ImageFormat.Png); } catch { }
-                }
+                string tmp = dest + "." + Environment.CurrentManagedThreadId + ".tmp";
+                using (var fs = new FileStream(tmp, FileMode.Create, FileAccess.Write, FileShare.None))
+                    canvas.Save(fs, ImageFormat.Png);
+                File.Move(tmp, dest, true);
             }
         }
-
         private static Color ParseHex(string hex, Color fallback)
         {
             try
@@ -826,7 +894,6 @@ namespace TTTTileStudio
             }
             catch { return fallback; }
         }
-
         private const uint SHGFI_ICON = 0x000000100;
         private const uint SHGFI_LARGEICON = 0x000000000;
         private const uint SHGFI_SYSICONINDEX = 0x000004000;
@@ -834,7 +901,6 @@ namespace TTTTileStudio
         private const int SHIL_EXTRALARGE = 0x2;
         private const int SHIL_JUMBO = 0x4;
         private const int ILD_TRANSPARENT = 0x1;
-
         [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
         private struct SHFILEINFO
         {
@@ -844,14 +910,11 @@ namespace TTTTileStudio
             [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 260)] public string szDisplayName;
             [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 80)] public string szTypeName;
         }
-
         [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
         private static extern IntPtr SHGetFileInfo(string pszPath, uint dwFileAttributes,
             ref SHFILEINFO psfi, uint cbFileInfo, uint uFlags);
-
         [DllImport("shell32.dll")]
         private static extern int SHGetImageList(int iImageList, ref Guid riid, out IImageList ppv);
-
         [StructLayout(LayoutKind.Sequential)]
         private struct ICONINFO
         {
@@ -861,7 +924,6 @@ namespace TTTTileStudio
             public IntPtr hbmMask;
             public IntPtr hbmColor;
         }
-
         [StructLayout(LayoutKind.Sequential)]
         private struct BITMAP
         {
@@ -873,23 +935,17 @@ namespace TTTTileStudio
             public ushort bmBitsPixel;
             public IntPtr bmBits;
         }
-
         [DllImport("user32.dll")]
         private static extern bool GetIconInfo(IntPtr hIcon, out ICONINFO piconinfo);
-
         [DllImport("gdi32.dll")]
         private static extern int GetObject(IntPtr h, int c, ref BITMAP pv);
-
         [DllImport("gdi32.dll")]
         private static extern bool DeleteObject(IntPtr ho);
-
         [DllImport("user32.dll")]
         private static extern bool DrawIconEx(IntPtr hdc, int x, int y, IntPtr hIcon,
             int cx, int cy, int istepIfAniCur, IntPtr hbrFlickerFreeDraw, int diFlags);
-
         [DllImport("user32.dll", SetLastError = true)]
         private static extern bool DestroyIcon(IntPtr hIcon);
-
         [ComImport, Guid("46EB5926-582E-4017-9FDF-E8998DAA0950"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
         private interface IImageList
         {

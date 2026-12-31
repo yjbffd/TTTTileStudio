@@ -5,23 +5,18 @@ using System.Threading.Tasks;
 using Windows.Storage;
 using Windows.Storage.Pickers;
 using WinRT.Interop;
-
 namespace TTTTileStudio
 {
     public static class NativePicker
     {
-        public static readonly string[] ImageExts =
-            { ".png", ".jpg", ".jpeg", ".bmp", ".gif", ".webp", ".tif", ".tiff" };
+        public static readonly string[] ImageExts = ImageDecode.Exts;
         public static readonly string[] ExeExts =
             { ".exe", ".bat", ".cmd", ".lnk", ".url" };
-
         private static Window Owner => App.MainWindow;
-
         private static void InitializePicker(object picker)
         {
             InitializeWithWindow.Initialize(picker, WindowNative.GetWindowHandle(Owner));
         }
-
         public static async Task<string> PickFileAsync(IEnumerable<string> extensions, string title = null)
         {
             try
@@ -33,19 +28,16 @@ namespace TTTTileStudio
                     foreach (string ext in extensions) picker.FileTypeFilter.Add(ext);
                 }
                 else picker.FileTypeFilter.Add("*");
-
                 InitializePicker(picker);
                 var file = await picker.PickSingleFileAsync();
                 return file?.Path;
             }
             catch { return null; }
         }
-
         public static Task<string> PickImageAsync()
         {
             return PickFileAsync(ImageExts, "选择图片");
         }
-
         public static async Task<List<string>> PickImagesAsync()
         {
             var list = new List<string>();
@@ -65,12 +57,10 @@ namespace TTTTileStudio
             catch { }
             return list;
         }
-
         public static Task<string> PickExecutableAsync()
         {
             return PickFileAsync(ExeExts, "选择程序");
         }
-
         public static async Task<string> PickFolderAsync()
         {
             try

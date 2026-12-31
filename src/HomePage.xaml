@@ -5,14 +5,11 @@
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     xmlns:local="using:TTTTileStudio"
     Background="{ThemeResource ApplicationPageBackgroundThemeBrush}">
-
     <Grid AllowDrop="True" DragOver="OnDropDragOver" DragLeave="OnDropDragLeave" Drop="OnDrop">
         <ScrollViewer HorizontalScrollBarVisibility="Disabled" HorizontalScrollMode="Disabled"
                       VerticalScrollBarVisibility="Visible">
         <StackPanel Padding="40,30,40,50" Spacing="22" HorizontalAlignment="Stretch">
-
             <TextBlock x:Name="TxtAppTitle" Text="TTTTile Studio" FontSize="30" FontWeight="SemiBold" Margin="0,0,0,4" />
-
             <StackPanel Orientation="Horizontal" Spacing="10" Margin="0,0,0,4">
                 <TextBlock Text="当前磁贴" VerticalAlignment="Center" FontSize="13" Opacity="0.7" />
                 <ComboBox x:Name="CmbTile" Width="230" SelectionChanged="OnTileSwitched" />
@@ -22,8 +19,6 @@
                 <Button Content="改名" Click="OnRenameClick" />
                 <Button x:Name="BtnAddTile" Content="添加" Style="{StaticResource AccentButtonStyle}" Click="OnAddTileClick" />
             </StackPanel>
-
-            
             <Border x:Name="MigrateBox" Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
                     BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
                     BorderThickness="1" CornerRadius="8" Padding="16,10,10,10"
@@ -41,14 +36,11 @@
                     </Button>
                 </Grid>
             </Border>
-
-            
             <Border Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
                     BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
                     BorderThickness="1" CornerRadius="8" Padding="20">
                 <StackPanel Spacing="12">
                     <TextBlock Text="启动命令" FontSize="16" FontWeight="SemiBold" />
-
                     <Grid ColumnSpacing="8">
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="*" />
@@ -61,7 +53,6 @@
                         <Button Grid.Column="1" Content="程序" Click="OnPickCommandClick" Padding="12,5,12,5" />
                         <Button Grid.Column="2" Content="文件夹" Click="OnPickFolderClick" Padding="12,5,12,5" />
                     </Grid>
-
                     <StackPanel Orientation="Horizontal" Spacing="20">
                         <CheckBox x:Name="ChkElevate" Content="以管理员运行" IsChecked="False"
                                   Checked="OnElevateChanged" Unchecked="OnElevateChanged" />
@@ -69,140 +60,129 @@
                     </StackPanel>
                 </StackPanel>
             </Border>
-
-            
             <Border x:Name="DropCard" Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
                     BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
                     BorderThickness="1" CornerRadius="8" Padding="20">
                 <StackPanel Spacing="14">
                     <StackPanel Orientation="Horizontal" Spacing="16">
                         <TextBlock Text="图片磁贴" FontSize="16" FontWeight="SemiBold" VerticalAlignment="Center" />
-                        <ToggleButton x:Name="TabStatic" Content="静态图" MinWidth="0" Padding="14,6"
+                        <Button x:Name="TabStatic" Content="静态图" MinWidth="88" Padding="14,6"
                                       VerticalAlignment="Bottom" Margin="8,0,0,3"
-                                      Checked="OnGroupTabClick" Unchecked="OnGroupTabClick" />
-                        <ToggleButton x:Name="TabDynamic" Content="动态图" MinWidth="0" Padding="14,6"
+                                      Click="OnGroupTabClick" />
+                        <Button x:Name="TabDynamic" Content="动态图" MinWidth="88" Padding="14,6"
                                       VerticalAlignment="Bottom" Margin="0,0,0,3"
-                                      Checked="OnGroupTabClick" Unchecked="OnGroupTabClick" />
+                                      Click="OnGroupTabClick" />
                     </StackPanel>
-
                     <Grid ColumnSpacing="16">
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="Auto" />
                             <ColumnDefinition Width="168" />
                         </Grid.ColumnDefinitions>
-
-                        
                         <StackPanel x:Name="DynGroup" Grid.Column="0" Spacing="6" VerticalAlignment="Top" Visibility="Collapsed">
                             <TextBlock x:Name="TxtDynTitle" Text="动态图" FontSize="13" FontWeight="SemiBold"
                                        Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" />
-
                             <Canvas x:Name="Board" Width="420" Height="230">
-
                             <Border x:Name="CellLarge" Width="184" Height="184" Canvas.Left="0" Canvas.Top="0"
                                     CornerRadius="4" BorderThickness="2" BorderBrush="#33000000"
                                     Background="{ThemeResource ControlFillColorDefaultBrush}"
                                     AllowDrop="True" DragOver="OnCellDragOver" DragLeave="OnCellDragLeave"
                                     Drop="OnCellDrop" DoubleTapped="OnCellDoubleTapped"
-                                    Tapped="OnCellTapped" PointerWheelChanged="OnCellWheel" Tag="large">
+                                    Tapped="OnCellTapped" PointerPressed="OnCellPointerPressed" PointerWheelChanged="OnCellWheel" Tag="large">
                                 <Grid>
                                     <Image x:Name="ImgLarge" Stretch="UniformToFill" />
+                                    <TextBlock x:Name="PreviewNameLarge" Text="" Visibility="Collapsed" VerticalAlignment="Bottom" HorizontalAlignment="Left" Margin="8,0,8,6" FontSize="12" Foreground="White" TextTrimming="CharacterEllipsis" />
                                 </Grid>
                             </Border>
-
                             <Border x:Name="CellWide" Width="184" Height="92" Canvas.Left="192" Canvas.Top="0"
                                     CornerRadius="4" BorderThickness="2" BorderBrush="#33000000"
                                     Background="{ThemeResource ControlFillColorDefaultBrush}"
                                     AllowDrop="True" DragOver="OnCellDragOver" DragLeave="OnCellDragLeave"
                                     Drop="OnCellDrop" DoubleTapped="OnCellDoubleTapped"
-                                    Tapped="OnCellTapped" PointerWheelChanged="OnCellWheel" Tag="wide">
+                                    Tapped="OnCellTapped" PointerPressed="OnCellPointerPressed" PointerWheelChanged="OnCellWheel" Tag="wide">
                                 <Grid>
                                     <Image x:Name="ImgWide" Stretch="UniformToFill" />
+                                    <TextBlock x:Name="PreviewNameWide" Text="" Visibility="Collapsed" VerticalAlignment="Bottom" HorizontalAlignment="Left" Margin="8,0,8,6" FontSize="12" Foreground="White" TextTrimming="CharacterEllipsis" />
                                 </Grid>
                             </Border>
-
                             <Border x:Name="CellSmall" Width="46" Height="46" Canvas.Left="192" Canvas.Top="104"
                                     CornerRadius="4" BorderThickness="2" BorderBrush="#33000000"
                                     Background="{ThemeResource ControlFillColorDefaultBrush}"
                                     AllowDrop="True" DragOver="OnCellDragOver" DragLeave="OnCellDragLeave"
                                     Drop="OnCellDrop" DoubleTapped="OnCellDoubleTapped"
-                                    Tapped="OnCellTapped" PointerWheelChanged="OnCellWheel" Tag="small">
+                                    Tapped="OnCellTapped" PointerPressed="OnCellPointerPressed" PointerWheelChanged="OnCellWheel" Tag="small">
                                 <Grid>
                                     <Image x:Name="ImgSmall" Stretch="UniformToFill" />
+                                    <TextBlock x:Name="PreviewNameSmall" Text="" Visibility="Collapsed" VerticalAlignment="Bottom" HorizontalAlignment="Left" Margin="8,0,8,6" FontSize="12" Foreground="White" TextTrimming="CharacterEllipsis" />
                                 </Grid>
                             </Border>
-
                             <Border x:Name="CellMedium" Width="92" Height="92" Canvas.Left="248" Canvas.Top="104"
                                     CornerRadius="4" BorderThickness="2" BorderBrush="#33000000"
                                     Background="{ThemeResource ControlFillColorDefaultBrush}"
                                     AllowDrop="True" DragOver="OnCellDragOver" DragLeave="OnCellDragLeave"
                                     Drop="OnCellDrop" DoubleTapped="OnCellDoubleTapped"
-                                    Tapped="OnCellTapped" PointerWheelChanged="OnCellWheel" Tag="medium">
+                                    Tapped="OnCellTapped" PointerPressed="OnCellPointerPressed" PointerWheelChanged="OnCellWheel" Tag="medium">
                                 <Grid>
                                     <Image x:Name="ImgMedium" Stretch="UniformToFill" />
+                                    <TextBlock x:Name="PreviewNameMedium" Text="" Visibility="Collapsed" VerticalAlignment="Bottom" HorizontalAlignment="Left" Margin="8,0,8,6" FontSize="12" Foreground="White" TextTrimming="CharacterEllipsis" />
                                 </Grid>
                             </Border>
                         </Canvas>
                         </StackPanel>
-
-                        
                         <StackPanel x:Name="StaticGroup" Grid.Column="0" Spacing="6" VerticalAlignment="Top">
                             <TextBlock x:Name="TxtStaticTitle" Text="静态图" FontSize="13" FontWeight="SemiBold"
                                        Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" />
-
                             <Canvas x:Name="StaticBoard" Width="420" Height="230">
-
                                 <Border x:Name="SCellLarge" Width="184" Height="184" Canvas.Left="0" Canvas.Top="0"
                                         CornerRadius="4" BorderThickness="2" BorderBrush="#33000000"
                                         Background="{ThemeResource ControlFillColorDefaultBrush}"
                                         AllowDrop="True" DragOver="OnCellDragOver" DragLeave="OnCellDragLeave"
                                         Drop="OnCellDrop" DoubleTapped="OnCellDoubleTapped"
-                                        Tapped="OnCellTapped" PointerWheelChanged="OnCellWheel" Tag="large">
+                                        Tapped="OnCellTapped" PointerPressed="OnCellPointerPressed" PointerWheelChanged="OnCellWheel" Tag="large">
                                     <Grid>
                                         <Image x:Name="SImgLarge" Stretch="UniformToFill" />
+                                    <TextBlock x:Name="PreviewNameSLarge" Text="" Visibility="Collapsed" VerticalAlignment="Bottom" HorizontalAlignment="Left" Margin="8,0,8,6" FontSize="12" Foreground="White" TextTrimming="CharacterEllipsis" />
                                     </Grid>
                                 </Border>
-
                                 <Border x:Name="SCellWide" Width="184" Height="92" Canvas.Left="192" Canvas.Top="0"
                                         CornerRadius="4" BorderThickness="2" BorderBrush="#33000000"
                                         Background="{ThemeResource ControlFillColorDefaultBrush}"
                                         AllowDrop="True" DragOver="OnCellDragOver" DragLeave="OnCellDragLeave"
                                         Drop="OnCellDrop" DoubleTapped="OnCellDoubleTapped"
-                                        Tapped="OnCellTapped" PointerWheelChanged="OnCellWheel" Tag="wide">
+                                        Tapped="OnCellTapped" PointerPressed="OnCellPointerPressed" PointerWheelChanged="OnCellWheel" Tag="wide">
                                     <Grid>
                                         <Image x:Name="SImgWide" Stretch="UniformToFill" />
+                                    <TextBlock x:Name="PreviewNameSWide" Text="" Visibility="Collapsed" VerticalAlignment="Bottom" HorizontalAlignment="Left" Margin="8,0,8,6" FontSize="12" Foreground="White" TextTrimming="CharacterEllipsis" />
                                     </Grid>
                                 </Border>
-
                                 <Border x:Name="SCellSmall" Width="46" Height="46" Canvas.Left="192" Canvas.Top="104"
                                         CornerRadius="4" BorderThickness="2" BorderBrush="#33000000"
                                         Background="{ThemeResource ControlFillColorDefaultBrush}"
                                         AllowDrop="True" DragOver="OnCellDragOver" DragLeave="OnCellDragLeave"
                                         Drop="OnCellDrop" DoubleTapped="OnCellDoubleTapped"
-                                        Tapped="OnCellTapped" PointerWheelChanged="OnCellWheel" Tag="small">
+                                        Tapped="OnCellTapped" PointerPressed="OnCellPointerPressed" PointerWheelChanged="OnCellWheel" Tag="small">
                                     <Grid>
                                         <Image x:Name="SImgSmall" Stretch="UniformToFill" />
+                                    <TextBlock x:Name="PreviewNameSSmall" Text="" Visibility="Collapsed" VerticalAlignment="Bottom" HorizontalAlignment="Left" Margin="8,0,8,6" FontSize="12" Foreground="White" TextTrimming="CharacterEllipsis" />
                                     </Grid>
                                 </Border>
-
                                 <Border x:Name="SCellMedium" Width="92" Height="92" Canvas.Left="248" Canvas.Top="104"
                                         CornerRadius="4" BorderThickness="2" BorderBrush="#33000000"
                                         Background="{ThemeResource ControlFillColorDefaultBrush}"
                                         AllowDrop="True" DragOver="OnCellDragOver" DragLeave="OnCellDragLeave"
                                         Drop="OnCellDrop" DoubleTapped="OnCellDoubleTapped"
-                                        Tapped="OnCellTapped" PointerWheelChanged="OnCellWheel" Tag="medium">
+                                        Tapped="OnCellTapped" PointerPressed="OnCellPointerPressed" PointerWheelChanged="OnCellWheel" Tag="medium">
                                     <Grid>
                                         <Image x:Name="SImgMedium" Stretch="UniformToFill" />
+                                    <TextBlock x:Name="PreviewNameSMedium" Text="" Visibility="Collapsed" VerticalAlignment="Bottom" HorizontalAlignment="Left" Margin="8,0,8,6" FontSize="12" Foreground="White" TextTrimming="CharacterEllipsis" />
                                     </Grid>
                                 </Border>
                             </Canvas>
                         </StackPanel>
-
-                        
                         <StackPanel Grid.Column="1" Spacing="8" VerticalAlignment="Top">
                             <Button Content="选择图片" HorizontalAlignment="Stretch" Click="OnPickImageClick" />
                             <Button Content="用程序图标" HorizontalAlignment="Stretch" Click="OnUseAppIconClick" />
                             <Button x:Name="BtnUndoIcon" Content="撤销" HorizontalAlignment="Stretch"
-                                    Visibility="Collapsed" Click="OnUndoAppIconClick" />
+                                    IsEnabled="False" Click="OnUndoAppIconClick" />
                             <Button Content="微调" HorizontalAlignment="Stretch" Click="OnTuneClick" />
                             <Button Content="清除" HorizontalAlignment="Stretch" Click="OnClearClick"
                                     Background="#C42B1C" Foreground="White" BorderThickness="0" />
@@ -212,20 +192,22 @@
                                        TextWrapping="Wrap" IsTextSelectionEnabled="True" />
                         </StackPanel>
                     </Grid>
-
-                    
+                    <StackPanel Orientation="Horizontal" Spacing="8" Margin="0,2,0,0">
+                        <ToggleButton x:Name="BtnShowName" Content="显示程序名" MinWidth="104" Padding="12,5" FontSize="12"
+                                      Checked="OnShowNameToggled" Unchecked="OnShowNameToggled" />
+                    </StackPanel>
                     <StackPanel Orientation="Horizontal" Spacing="8" Margin="0,2,0,0">
                         <TextBlock Text="自动图标底色" VerticalAlignment="Center" FontSize="13" />
-                        <ComboBox x:Name="CmbIconBg" Width="104" SelectionChanged="OnIconBgModeChanged">
+                        <ComboBox x:Name="CmbIconBg" Width="132" SelectionChanged="OnIconBgModeChanged">
                             <ComboBoxItem Content="默认" Tag="default" />
                             <ComboBoxItem Content="跟随图标" Tag="auto" />
                             <ComboBoxItem Content="自定义" Tag="custom" />
                         </ComboBox>
-                        <Button x:Name="BtnIconBg" Content="#2B2B31" MinWidth="88" Click="OnIconBgClick" />
+                        <Button x:Name="BtnIconBg" Content="选择颜色" MinWidth="88" Click="OnIconBgClick" />
                         <TextBlock Text="图标大小" Margin="12,0,0,0" VerticalAlignment="Center" FontSize="13" />
                         <Button Content="-" Width="34" Click="OnIconSmaller" />
-                        <TextBlock x:Name="TxtIconRatio" Text="默认" MinWidth="44" TextAlignment="Center"
-                                   VerticalAlignment="Center" FontSize="13" />
+                        <TextBlock x:Name="TxtIconRatio" Text="72%" MinWidth="68" TextAlignment="Center"
+                                   VerticalAlignment="Center" FontSize="13" PointerWheelChanged="OnIconWheel" />
                         <Button Content="+" Width="34" Click="OnIconBigger" />
                         <Button Content="重置" Click="OnIconReset" />
                         <ToggleButton x:Name="BtnSyncFour" MinWidth="88" Padding="12,5" FontSize="12"
@@ -234,7 +216,6 @@
                     </StackPanel>
                 </StackPanel>
             </Border>
-
         </StackPanel>
     </ScrollViewer>
     </Grid>

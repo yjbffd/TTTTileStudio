@@ -5,13 +5,10 @@
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     xmlns:local="using:TTTTileStudio"
     Background="{ThemeResource ApplicationPageBackgroundThemeBrush}">
-
     <ScrollViewer HorizontalScrollBarVisibility="Disabled" AllowDrop="True"
                   DragOver="OnFolderDragOver" Drop="OnFolderDrop">
         <StackPanel Padding="40,30,40,50" Spacing="22" HorizontalAlignment="Stretch">
-
             <TextBlock Text="幻灯片" FontSize="30" FontWeight="SemiBold" />
-
             <Border Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
                     BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
                     BorderThickness="1" CornerRadius="8" Padding="18">
@@ -20,24 +17,37 @@
                     <StackPanel Orientation="Horizontal" Spacing="10">
                         <Button x:Name="BtnStart" Content="开始" Style="{StaticResource AccentButtonStyle}" Click="OnStartClick" />
                         <Button x:Name="BtnStop" Content="停止" Click="OnStopClick" />
-                        <Button x:Name="BtnNext" Content="立刻换一张" Click="OnNextClick" />
-                        <Button x:Name="BtnReload" Content="清空重来" Click="OnReloadClick" />
-                        <TextBlock x:Name="TxtStatus" Text="" FontSize="12" Visibility="Collapsed"
-                                   VerticalAlignment="Center" TextWrapping="Wrap" />
+                        <Button x:Name="BtnReload" Content="重载" Click="OnReloadClick" />
                     </StackPanel>
+                    <TextBlock x:Name="TxtStatus" Text="" FontSize="13" TextWrapping="Wrap"
+                               IsTextSelectionEnabled="True" />
                 </StackPanel>
             </Border>
-
             <Border Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
                     BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
                     BorderThickness="1" CornerRadius="8" Padding="18">
                 <StackPanel Spacing="12">
+                    <StackPanel Orientation="Horizontal" Spacing="16" VerticalAlignment="Center">
+                        <StackPanel Orientation="Horizontal" Spacing="12" VerticalAlignment="Center">
+                            <TextBlock Text="播放编排" FontSize="13" Opacity="0.85" VerticalAlignment="Center" />
+                            <ComboBox x:Name="CmbPlayMode" Width="130" SelectedIndex="0"
+                                      SelectionChanged="OnPlayModeChanged">
+                                <ComboBoxItem Content="同步" />
+                                <ComboBoxItem Content="轮播" />
+                            </ComboBox>
+                        </StackPanel>
+                        <ToggleSwitch x:Name="TglPushAll" OnContent="推图" OffContent="推图"
+                                      MinWidth="0" VerticalAlignment="Center"
+                                      Toggled="OnPushAllToggled" />
+                        <Button x:Name="BtnRememberOn" Content="记忆推图" MinWidth="88" Padding="14,6"
+                                VerticalAlignment="Center" Click="OnRememberClick" />
+                    </StackPanel>
                     <StackPanel Orientation="Horizontal" Spacing="12" VerticalAlignment="Center">
-                        <TextBlock Text="播放编排" FontSize="13" Opacity="0.85" VerticalAlignment="Center" />
-                        <ComboBox x:Name="CmbPlayMode" Width="130" SelectedIndex="0"
-                                  SelectionChanged="OnPlayModeChanged">
-                            <ComboBoxItem Content="同步" />
-                            <ComboBoxItem Content="轮播" />
+                        <TextBlock Text="切换动画" FontSize="13" Opacity="0.85" VerticalAlignment="Center" />
+                        <ComboBox x:Name="CmbAnimMode" Width="96" SelectedIndex="0"
+                                  SelectionChanged="OnAnimModeChanged">
+                            <ComboBoxItem Content="flip" Tag="flip" />
+                            <ComboBoxItem Content="peek" Tag="peek" />
                         </ComboBox>
                     </StackPanel>
                     <StackPanel Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
@@ -46,7 +56,6 @@
                     </StackPanel>
                 </StackPanel>
             </Border>
-
             <Border Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
                     BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
                     BorderThickness="1" CornerRadius="8" Padding="18">
@@ -55,7 +64,6 @@
                     <StackPanel x:Name="TileCards" Spacing="10" />
                 </StackPanel>
             </Border>
-
         </StackPanel>
     </ScrollViewer>
 </Page>
